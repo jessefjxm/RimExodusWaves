@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>RimExodusWaves</RootNamespace>
+    <AssemblyName>RimExodusWaves</AssemblyName>
+    <LangVersion>preview</LangVersion>
+    <TargetFramework>net10.0</TargetFramework>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <Configurations>Debug;Release</Configurations>
+    <Platforms>AnyCPU</Platforms>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RimWorldDir Condition="'$(RimWorldDir)' == ''">D:\program\steam\steamapps\common\RimWorld</RimWorldDir>
+    <WorkshopDir Condition="'$(WorkshopDir)' == ''">D:\program\steam\steamapps\workshop\content\294100</WorkshopDir>
+    <HarmonyPath Condition="'$(HarmonyPath)' == ''">$(WorkshopDir)\2009463077\1.7\Assemblies\0Harmony.dll</HarmonyPath>
+    <RimExodusReferenceDir Condition="'$(RimExodusReferenceDir)' == ''">$(WorkshopDir)\3790423611\1.7\Assemblies</RimExodusReferenceDir>
+    <WavesReferenceDir Condition="'$(WavesReferenceDir)' == ''">$(WorkshopDir)\3831078430\1.7\Assemblies</WavesReferenceDir>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <OutputPath>..\1.7\Assemblies\</OutputPath>
+    <DebugType>full</DebugType>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <OutputPath>..\1.7\Assemblies\</OutputPath>
+    <DebugType>none</DebugType>
+    <Optimize>True</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp"><HintPath>$(RimWorldDir)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityStubs"><HintPath>$(RimWorldDir)\UnityStubs.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(HarmonyPath)</HintPath><Private>false</Private></Reference>
+    <Reference Include="RimExodus"><HintPath>$(RimExodusReferenceDir)\RimExodus.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RimWorldWaves"><HintPath>$(WavesReferenceDir)\RimWorldWaves.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="RequireReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(RimWorldDir)\Assembly-CSharp.dll')" Text="RimWorld 1.7 not found: $(RimWorldDir)" />
+    <Error Condition="!Exists('$(HarmonyPath)')" Text="Harmony not found: $(HarmonyPath)" />
+    <Error Condition="!Exists('$(RimExodusReferenceDir)\RimExodus.dll')" Text="RimExodus not found: $(RimExodusReferenceDir)" />
+    <Error Condition="!Exists('$(WavesReferenceDir)\RimWorldWaves.dll')" Text="Waves not found: $(WavesReferenceDir)" />
+  </Target>
+</Project>

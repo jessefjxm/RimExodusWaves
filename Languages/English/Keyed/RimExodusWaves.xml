@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <RimExodusWaves_DrawNeighborWaves>Draw waves on neighbouring maps (boundless sea)</RimExodusWaves_DrawNeighborWaves>
+  <RimExodusWaves_DrawNeighborWavesTip>Draws the Waves surf of neighbouring maps too: waves no longer stop at the map border, and the sea runs on across the seam.</RimExodusWaves_DrawNeighborWavesTip>
+  <RimExodusWaves_ShoreBeyond>Shore beyond the map (answered by neighbours)</RimExodusWaves_ShoreBeyond>
+  <RimExodusWaves_ShoreBeyondTip>Through WavesApi.AddShoreBeyondMap: every cell outside the map asks the neighbouring map for its real shore distance, strength and cover.</RimExodusWaves_ShoreBeyondTip>
+  <RimExodusWaves_DebugLog>Debug log (one line every 300 frames)</RimExodusWaves_DebugLog>
+  <RimExodusWaves_DebugLogTip>Writes the number of wave sections collected per neighbouring map to Player.log, for troubleshooting.</RimExodusWaves_DebugLogTip>
+</LanguageData>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <RimExodusWaves_DrawNeighborWaves>绘制邻图波浪（Boundless sea waves）</RimExodusWaves_DrawNeighborWaves>
+  <RimExodusWaves_DrawNeighborWavesTip>把邻图的 Waves 浪面也画出来：波浪不再在地图边界处中断，接缝两侧连成一片海。</RimExodusWaves_DrawNeighborWavesTip>
+  <RimExodusWaves_ShoreBeyond>图外岸线由邻图回答（Shore beyond the map）</RimExodusWaves_ShoreBeyond>
+  <RimExodusWaves_ShoreBeyondTip>通过 WavesApi.AddShoreBeyondMap：图外每一格向相邻地图查询真实的岸线距离 / 强度 / 遮挡。</RimExodusWaves_ShoreBeyondTip>
+  <RimExodusWaves_DebugLog>诊断日志（每 300 帧一条）</RimExodusWaves_DebugLog>
+  <RimExodusWaves_DebugLogTip>在 Player.log 里记录每个邻图收集到的浪面 section 数，排查用。</RimExodusWaves_DebugLogTip>
+</LanguageData>

@@ -3,7 +3,7 @@
   <name>RimExodus Visual Compat — 邻图视觉兼容</name>
   <author>Lenovo</author>
   <packageId>RimExodus.WavesCompat</packageId>
-  <modVersion>1.4.0</modVersion>
+  <modVersion>1.5.0</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
@@ -52,7 +52,7 @@ Neighbouring maps are not weather-ticked, so their snowGrid is always zero. For 
 
 For Waves it also registers a WavesApi.AddShoreBeyondMap provider, so "what is beyond the map edge" is answered from the neighbouring map's real shore field (live or dormant), instead of the default dry land - that is what removes the fake coastline/foam line along map edges.
 
-Wave seam lines: RimWorld: Waves builds its wave UVs from each map's LOCAL coordinates, so the crest/foam pattern jumps at a map border and draws a thin white line across the sea. This mod shifts those UVs by each map's world origin (RimExodus tileOrigin), so neighbouring maps sample the same world-space texture and the waves run on seamlessly. Can be switched off for A/B.
+Wave/river seam lines: RimWorld: Waves and Living Waters build their wave/river UVs from each map's LOCAL coordinates, so the crest/foam pattern jumps at a map border and draws a thin white line across the sea or river. This mod shifts those UVs by each map's world origin (RimExodus tileOrigin), so neighbouring maps sample the same world-space texture and the water runs on seamlessly. Can be switched off for A/B.
 
 Throttled maps (RimExodus's tick percentage) get a tick whitelist: on ticks the throttle skips, this mod still runs weather (WeatherManagerTick, WeatherDeciderTick), snowfall and thaw (SteadyEnvironmentEffectsTick), temperature and wind, plus water-freezing components (Weather Reimagined's Vereisung). Snowfall and lake ice therefore keep pace on neighbouring maps instead of running N times slower.
 

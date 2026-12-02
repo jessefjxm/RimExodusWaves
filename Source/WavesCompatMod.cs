@@ -26,12 +26,17 @@ namespace RimExodusWaves
 
         internal static WavesCompatSettings Settings;
 
+        /// <summary>本包的 Harmony 实例（RiverUvSeam 需要在 LW 晚加载时手动补挂）。</summary>
+        internal static Harmony HarmonyInstance;
+
         private static bool shoreRegistered;
 
         public WavesCompatMod(ModContentPack content) : base(content)
         {
             Settings = GetSettings<WavesCompatSettings>();
-            new Harmony(HarmonyId).PatchAll(System.Reflection.Assembly.GetExecutingAssembly());
+            HarmonyInstance = new Harmony(HarmonyId);
+            HarmonyInstance.PatchAll(System.Reflection.Assembly.GetExecutingAssembly());
+            RiverUvSeam.TryPatch(HarmonyInstance);
             RegisterShoreBeyond();
             Log.Message("[RimExodus.Compat] loaded. waves=" + Settings.drawNeighborWaves
                 + " rivers=" + Settings.drawNeighborRivers

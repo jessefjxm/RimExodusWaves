@@ -219,6 +219,9 @@ namespace RimExodusWaves
             if (!Available || renderer == null || neighbour == null || neighbour.Disposed) return;
             if (IncrementalMapGenerator.IsGenerating(neighbour)) return;
 
+            // LW 若晚于本包加载，PatchAll 时拿不到 SectionLayer_Rivers；每帧补一次（幂等、已挂则直接返回）。
+            RiverUvSeam.TryPatch(WavesCompatMod.HarmonyInstance);
+
             var settings = WavesCompatMod.Settings;
             var wantWaves = settings == null || settings.drawNeighborWaves;
             var wantShadows = settings == null || settings.drawNeighborShadows;

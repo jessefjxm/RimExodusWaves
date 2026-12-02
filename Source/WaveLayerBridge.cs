@@ -1,29 +1,37 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimExodus;
+using RimExodus.Maps;
 using RimWorldWaves;
+using Unity.Collections;
 using UnityEngine;
 using Verse;
 
 namespace RimExodusWaves
 {
     /// <summary>
-    /// 把邻图上“按地图各自维护的 SectionLayer”交给 RimExodus 自己的邻图合成管线
-    /// （SeamlessTileRenderer.CollectLayer），让只在当前地图渲染的视觉模组也能出现在邻图上。
+    /// 把邻图上“按地图各自维护的视觉层”交给 RimExodus 自己的邻图合成管线，让只在当前地图渲染的
+    /// 视觉模组也能出现在邻图上。
     ///
-    /// 为什么借用主 mod 的收集器而不是自己 Graphics.DrawMesh：
-    ///   - 命令进它自己的 drawCommands，和地形/物件/雾一起按 renderQueue 排序，
-    ///     再走它现有的 MapDrawBackend（framework / 即时 / 命令缓冲），平移矩阵、分组深度清理由它负责；
-    ///   - 不复制任何一份主 mod 的渲染状态机。
+    /// 三种接法：
+    ///   ① 标准子网格层（SectionLayer + subMeshes）：反射调用主 mod 的
+    ///      private CollectLayer(Section, Matrix4x4, Type, Material)，跟地形一样进 drawCommands。
+    ///   ② 自己重写 DrawLayer 的层（Graphics.DrawMesh 型，如 Weather Reimagined 的阴影）：
+    ///      用 RimExodus.Maps.MapDrawCapture 捕获它的绘制调用，乘上邻图平移矩阵后交给
+    ///      SeamlessTileRenderer.CollectFrameworkCommand（主 mod 的 framework 命令队列）。
+    ///   ③ 雪：邻图不被天气 tick，snowGrid 恒为 0，所以光收 SectionLayer_Snow 画不出雪；
+    ///      先把“宿主地图对应格的雪深”临时写进邻图 snowGrid（按 offset 对齐），重建该 section 的
+    ///      雪层子网格，再原样还原邻图数据（不改存档、不留副作用）。
     ///
-    /// 收集名单（按类型名，存在才收；拿不到就跳过）：
-    ///   - Waves:           RimWorldWaves.SectionLayer_Waves（有专属的 fieldVersion / glow 处理）
-    ///   - Living Waters:   RimWorldRivers.SectionLayer_Rivers
-    ///   - 原版积雪:        Verse.SectionLayer_Snow（冬季邻图没雪就是它没被收）
-    ///   - Weather Reimagined: SnowOnTrees.TraufenSchicht
-    ///     （SchattenSchicht / LiveSchatten 自己重写了 DrawLayer，走 Graphics.DrawMesh，不在子网格里，收不了）
+    /// 名单（按类型名，存在才收；拿不到就跳过）：
+    ///   - Waves:             RimWorldWaves.SectionLayer_Waves（有 fieldVersion / glow 处理）
+    ///   - Living Waters:     RimWorldRivers.SectionLayer_Rivers
+    ///   - 原版积雪:          Verse.SectionLayer_Snow（③ 临时镜像雪深）
+    ///   - Weather Reimagined: SnowOnTrees.TraufenSchicht（子网格）
+    ///                         LivingWeather.SchattenSchicht / LivingWeather.LiveSchatten（② 捕获绘制）
     /// </summary>
     internal static class WaveLayerBridge
     {
@@ -35,14 +43,42 @@ namespace RimExodusWaves
         private static PropertyInfo GlowingProperty;
         private static MethodInfo VersionOfMethod;
 
+        /// <summary>SnowGrid.depthGrid（private NativeArray&lt;float&gt;），用于临时镜像雪深。</summary>
+        private static AccessTools.FieldRef<SnowGrid, NativeArray<float>> SnowDepthRef;
+
         private static readonly Type WavesLayerType = typeof(SectionLayer_Waves);
 
-        /// <summary>额外收集的 SectionLayer 类型（外部模组可选，存在才收）。</summary>
-        private static readonly List<Type> ExtraLayerTypes = new List<Type>();
+        /// <summary>标准子网格层（反射 CollectLayer）。</summary>
+        private static readonly List<Type> SubmeshLayerTypes = new List<Type>();
 
+        /// <summary>DrawLayer 型（MapDrawCapture 捕获）。</summary>
+        private static readonly List<Type> CaptureLayerTypes = new List<Type>();
+
+        private static readonly Type SnowLayerType = typeof(SectionLayer_Snow);
+
+        // ---- 捕获绘制 ----
+        private static MethodInfo CollectFrameworkCommandMethod;
+        private static Type FrameworkType;
+        private static PropertyInfo FrameworkEnabledProperty;
+        private static readonly ConditionalWeakTable<SeamlessTileRenderer, StrongBox<Action<MapDrawCommand>>> Collectors =
+            new ConditionalWeakTable<SeamlessTileRenderer, StrongBox<Action<MapDrawCommand>>>();
+
+        // ---- 雪镜像 ----
+        private sealed class SnowState
+        {
+            public int LastFrame = -1000000;
+        }
+
+        private static readonly ConditionalWeakTable<SectionLayer, SnowState> SnowStates =
+            new ConditionalWeakTable<SectionLayer, SnowState>();
+
+        private const int SnowRefreshFrames = 120;   // 每个 section 最多每 120 帧重建一次
+        private static int snowBudgetFrame = -1;
+        private static int snowBudget;
+
+        // ---- 通用 ----
         private static int frame = -1;
         private static int rebuilds;
-
         private static bool errorLogged;
         private static int lastLogFrame = -100000;
         private static int neighborDraws;
@@ -86,28 +122,80 @@ namespace RimExodusWaves
             }
             catch (Exception error) { Log.Warning("[RimExodus.Compat] ShoreField.VersionOf lookup failed: " + error.Message); }
 
-            AddExtra(typeof(SectionLayer_Snow), "Verse.SectionLayer_Snow");
-            AddExtra(null, "RimWorldRivers.SectionLayer_Rivers");
-            AddExtra(null, "SnowOnTrees.TraufenSchicht");
+            try { SnowDepthRef = AccessTools.FieldRefAccess<SnowGrid, NativeArray<float>>("depthGrid"); }
+            catch (Exception error) { Log.Warning("[RimExodus.Compat] SnowGrid.depthGrid not found: " + error.Message); }
+
+            try
+            {
+                CollectFrameworkCommandMethod = AccessTools.Method(typeof(SeamlessTileRenderer), "CollectFrameworkCommand",
+                    new[] { typeof(MapDrawCommand) });
+            }
+            catch (Exception error) { Log.Warning("[RimExodus.Compat] CollectFrameworkCommand lookup failed: " + error.Message); }
+
+            try
+            {
+                FrameworkType = AccessTools.TypeByName("RimExodus.SeamlessFramework");
+                if (FrameworkType != null)
+                    FrameworkEnabledProperty = AccessTools.Property(FrameworkType, "Enabled");
+            }
+            catch { }
+
+            AddSubmesh(typeof(SectionLayer_Snow), "Verse.SectionLayer_Snow");
+            AddSubmesh(null, "RimWorldRivers.SectionLayer_Rivers");
+            AddSubmesh(null, "SnowOnTrees.TraufenSchicht");
+            AddCapture("LivingWeather.SchattenSchicht");
+            AddCapture("LivingWeather.LiveSchatten");
 
             if (!Available)
                 Log.Error("[RimExodus.Compat] bridge unavailable (RimExodus internals moved?); neighbour layers are off.");
             else
-                Log.Message("[RimExodus.Compat] extra neighbour layers: "
-                    + (ExtraLayerTypes.Count == 0 ? "(none)" : string.Join(", ", ExtraLayerTypes.ConvertAll(t => t.Name).ToArray())));
+                Log.Message("[RimExodus.Compat] neighbour layers: submesh=[" + Names(SubmeshLayerTypes) + "] capture=[" + Names(CaptureLayerTypes)
+                    + "] snowMirror=" + (SnowDepthRef != null) + " framework=" + FrameworkEnabled);
         }
 
-        private static void AddExtra(Type known, string typeName)
+        private static string Names(List<Type> types)
+        {
+            if (types.Count == 0) return "";
+            var names = new string[types.Count];
+            for (var i = 0; i < types.Count; i++) names[i] = types[i].Name;
+            return string.Join(", ", names);
+        }
+
+        private static void AddSubmesh(Type known, string typeName)
         {
             try
             {
                 var type = known ?? AccessTools.TypeByName(typeName);
-                if (type != null && type != WavesLayerType && !ExtraLayerTypes.Contains(type) && typeof(SectionLayer).IsAssignableFrom(type))
-                    ExtraLayerTypes.Add(type);
+                if (type != null && type != WavesLayerType && !SubmeshLayerTypes.Contains(type) && typeof(SectionLayer).IsAssignableFrom(type))
+                    SubmeshLayerTypes.Add(type);
             }
             catch (Exception error)
             {
                 Log.Warning("[RimExodus.Compat] optional layer " + typeName + " not found: " + error.Message);
+            }
+        }
+
+        private static void AddCapture(string typeName)
+        {
+            try
+            {
+                var type = AccessTools.TypeByName(typeName);
+                if (type != null && !CaptureLayerTypes.Contains(type) && typeof(SectionLayer).IsAssignableFrom(type))
+                    CaptureLayerTypes.Add(type);
+            }
+            catch (Exception error)
+            {
+                Log.Warning("[RimExodus.Compat] optional draw-layer " + typeName + " not found: " + error.Message);
+            }
+        }
+
+        private static bool FrameworkEnabled
+        {
+            get
+            {
+                if (FrameworkEnabledProperty == null) return false;
+                try { return (bool)FrameworkEnabledProperty.GetValue(null); }
+                catch { return false; }
             }
         }
 
@@ -131,8 +219,11 @@ namespace RimExodusWaves
             var view = hostViewRect.MovedBy(-offsetInt).ClipInsideMap(neighbour);
             var matrix = Matrix4x4.TRS(offsetVec, Quaternion.identity, Vector3.one);
 
+            var host = Find.CurrentMap;
             var shoreVersion = VersionOf(neighbour);
             var glowing = Glowing;
+            var captureEnabled = CaptureLayerTypes.Count > 0 && CollectFrameworkCommandMethod != null && FrameworkEnabled;
+            Action<MapDrawCommand> collector = captureEnabled ? GetCollector(renderer) : null;
 
             var drawn = 0;
             for (var sx = 0; sx < sections.GetLength(0); sx++)
@@ -145,14 +236,27 @@ namespace RimExodusWaves
 
                     if (wantWaves) drawn += CollectWaves(renderer, section, matrix, shoreVersion, glowing);
 
-                    if (wantExtras)
+                    if (!wantExtras) continue;
+
+                    for (var i = 0; i < SubmeshLayerTypes.Count; i++)
                     {
-                        for (var i = 0; i < ExtraLayerTypes.Count; i++)
+                        var type = SubmeshLayerTypes[i];
+                        var layer = section.GetLayer(type) as SectionLayer;
+                        if (layer == null || !layer.Visible) continue;
+
+                        if (type == SnowLayerType) RefreshSnow(host, neighbour, section, layer, offsetInt);
+                        else if (layer.Dirty && TakeRebuild()) layer.Regenerate();
+
+                        if (CollectLayer(renderer, section, layer, matrix)) drawn++;
+                    }
+
+                    if (collector != null)
+                    {
+                        for (var i = 0; i < CaptureLayerTypes.Count; i++)
                         {
-                            var layer = section.GetLayer(ExtraLayerTypes[i]) as SectionLayer;
+                            var layer = section.GetLayer(CaptureLayerTypes[i]) as SectionLayer;
                             if (layer == null || !layer.Visible) continue;
-                            if (layer.Dirty && TakeRebuild()) layer.Regenerate();
-                            if (CollectLayer(renderer, section, layer, matrix)) drawn++;
+                            if (EmitCapture(layer, matrix, collector)) drawn++;
                         }
                     }
                 }
@@ -162,6 +266,7 @@ namespace RimExodusWaves
             LogStats(neighbour, drawn);
         }
 
+        // ------------------------------------------------------------------ Waves
         private static int CollectWaves(SeamlessTileRenderer renderer, Section section, Matrix4x4 matrix,
             int shoreVersion, bool glowing)
         {
@@ -184,7 +289,102 @@ namespace RimExodusWaves
             return CollectLayer(renderer, section, layer, matrix) ? 1 : 0;
         }
 
-        /// <summary>调用主 mod 的 private void CollectLayer(Section, Matrix4x4, Type, Material)。</summary>
+        // ------------------------------------------------------------------ 雪镜像
+        /// <summary>
+        /// 邻图不被天气 tick，snowGrid 恒为 0；把宿主图对应格的雪深临时写进邻图 snowGrid（按 offset 对齐），
+        /// 重建这个 section 的雪层子网格，再原样还原——不动存档、不改邻图的实际数据。
+        /// </summary>
+        private static void RefreshSnow(Map host, Map neighbour, Section section, SectionLayer snowLayer, IntVec3 offset)
+        {
+            if (SnowDepthRef == null || host == null || host == neighbour || host.Disposed) return;
+            if (host.snowGrid.TotalDepth < 0.02f) return;
+            if (neighbour.snowGrid.TotalDepth > 0.5f) return;   // 邻图自己有真实雪，尊重它
+
+            var state = SnowStates.GetValue(snowLayer, _ => new SnowState());
+            if (Time.frameCount - state.LastFrame < SnowRefreshFrames) return;
+
+            if (snowBudgetFrame != Time.frameCount)
+            {
+                snowBudgetFrame = Time.frameCount;
+                snowBudget = 8;
+            }
+            if (snowBudget <= 0) return;
+            snowBudget--;
+
+            ref var hostGrid = ref SnowDepthRef(host.snowGrid);
+            ref var nbGrid = ref SnowDepthRef(neighbour.snowGrid);
+            if (!hostGrid.IsCreated || !nbGrid.IsCreated) return;
+
+            state.LastFrame = Time.frameCount;
+
+            var rect = section.CellRect;
+            int minX = rect.minX - 1, maxX = rect.maxX + 1, minZ = rect.minZ - 1, maxZ = rect.maxZ + 1;
+            var savedCells = new List<int>(rect.Width * rect.Height + 64);
+            var savedValues = new List<float>(savedCells.Capacity);
+            var nbIndices = neighbour.cellIndices;
+            var hostIndices = host.cellIndices;
+
+            for (int z = minZ; z <= maxZ; z++)
+            {
+                for (int x = minX; x <= maxX; x++)
+                {
+                    if (x < 0 || z < 0 || x >= neighbour.Size.x || z >= neighbour.Size.z) continue;
+                    int hx = x + offset.x, hz = z + offset.z;
+                    if (hx < 0 || hz < 0 || hx >= host.Size.x || hz >= host.Size.z) continue;
+
+                    int ni = nbIndices.CellToIndex(x, z);
+                    int hi = hostIndices.CellToIndex(hx, hz);
+                    savedCells.Add(ni);
+                    savedValues.Add(nbGrid[ni]);
+                    nbGrid[ni] = hostGrid[hi];
+                }
+            }
+
+            try
+            {
+                snowLayer.Regenerate();
+                snowLayer.RefreshSubMeshBounds();
+            }
+            finally
+            {
+                for (var i = 0; i < savedCells.Count; i++) nbGrid[savedCells[i]] = savedValues[i];
+            }
+        }
+
+        // ------------------------------------------------------------------ 捕获绘制
+        private static Action<MapDrawCommand> GetCollector(SeamlessTileRenderer renderer)
+        {
+            if (Collectors.TryGetValue(renderer, out var box)) return box.Value;
+            try
+            {
+                var del = (Action<MapDrawCommand>)Delegate.CreateDelegate(typeof(Action<MapDrawCommand>), renderer, CollectFrameworkCommandMethod);
+                Collectors.Add(renderer, new StrongBox<Action<MapDrawCommand>>(del));
+                return del;
+            }
+            catch (Exception error)
+            {
+                if (!errorLogged) { errorLogged = true; Log.Warning("[RimExodus.Compat] could not bind CollectFrameworkCommand: " + error.Message); }
+                return null;
+            }
+        }
+
+        private static bool EmitCapture(SectionLayer layer, Matrix4x4 matrix, Action<MapDrawCommand> collector)
+        {
+            if (MapDrawCapture.Active) return false;
+            try
+            {
+                MapDrawCapture.Collect(layer.DrawLayer, matrix, collector);
+                return true;
+            }
+            catch (Exception error)
+            {
+                if (!errorLogged) { errorLogged = true; Log.Error("[RimExodus.Compat] draw-layer capture failed for " + layer.GetType().Name + ": " + error); }
+                return false;
+            }
+        }
+
+        // ------------------------------------------------------------------ 子网格收集
+        /// <summary>调用主 mod 的 private bool? CollectLayer(Section, Matrix4x4, Type, Material)。</summary>
         private static bool CollectLayer(SeamlessTileRenderer renderer, Section section, SectionLayer layer, Matrix4x4 matrix)
         {
             try
@@ -203,6 +403,7 @@ namespace RimExodusWaves
             }
         }
 
+        // ------------------------------------------------------------------ 杂项
         private static bool TakeRebuild()
         {
             if (frame != Time.frameCount)
@@ -251,7 +452,7 @@ namespace RimExodusWaves
             if (WavesCompatMod.Settings == null || !WavesCompatMod.Settings.debugLog) return;
             if (Time.frameCount - lastLogFrame < 300) return;
             lastLogFrame = Time.frameCount;
-            Log.Message("[RimExodus.Compat] neighbour " + neighbour.uniqueID + " layers collected=" + drawn
+            Log.Message("[RimExodus.Compat] neighbour " + neighbour.uniqueID + " layers drawn=" + drawn
                 + " total=" + neighborDraws + " frame=" + Time.frameCount);
         }
     }
@@ -259,7 +460,7 @@ namespace RimExodusWaves
     [HarmonyPatch(typeof(SeamlessTileRenderer), "CollectNeighborLayers")]
     internal static class Patch_SeamlessTileRenderer_CollectNeighborLayers
     {
-        // 与主 mod 原方法同签名（private void CollectNeighborLayers(Map, IntVec3, Vector3, CellRect)）。
+        // 与原方法同签名（private void CollectNeighborLayers(Map, IntVec3, Vector3, CellRect)）。
         private static void Postfix(SeamlessTileRenderer __instance, Map neighborMap, IntVec3 offsetInt,
             Vector3 offsetVec, CellRect hostViewRect)
         {

@@ -3,7 +3,7 @@
   <name>RimExodus Visual Compat — 邻图视觉兼容</name>
   <author>Lenovo</author>
   <packageId>RimExodus.WavesCompat</packageId>
-  <modVersion>1.1.0</modVersion>
+  <modVersion>1.2.0</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
@@ -46,6 +46,9 @@ Layers collected when the owning mod is installed:
 - RimWorld: Living Waters - SectionLayer_Rivers (rivers and lakes continue)
 - Vanilla snow - SectionLayer_Snow (winter neighbours are snowy too)
 - Weather Reimagined - SnowOnTrees.TraufenSchicht (snow on eaves)
+- Weather Reimagined - LivingWeather.SchattenSchicht / LiveSchatten (shadows; captured through MapDrawCapture)
+
+Neighbouring maps are not weather-ticked, so their snowGrid is always zero. For snow the mod temporarily mirrors the host map's snow depth into the neighbour's grid (matched by the map offset), rebuilds that section's snow layer, and restores the neighbour's data immediately - no save data is changed. Neighbours that already have real snow are left alone.
 
 For Waves it also registers a WavesApi.AddShoreBeyondMap provider, so "what is beyond the map edge" is answered from the neighbouring map's real shore field (live or dormant), instead of the default dry land - that is what removes the fake coastline/foam line along map edges.
 

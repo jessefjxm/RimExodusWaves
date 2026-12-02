@@ -20,6 +20,7 @@
     <HarmonyPath Condition="'$(HarmonyPath)' == ''">$(WorkshopDir)\2009463077\1.7\Assemblies\0Harmony.dll</HarmonyPath>
     <RimExodusReferenceDir Condition="'$(RimExodusReferenceDir)' == ''">$(WorkshopDir)\3790423611\1.7\Assemblies</RimExodusReferenceDir>
     <WavesReferenceDir Condition="'$(WavesReferenceDir)' == ''">$(WorkshopDir)\3831078430\1.7\Assemblies</WavesReferenceDir>
+    <RimExodusMapsReferenceDir Condition="'$(RimExodusMapsReferenceDir)' == ''">$(WorkshopDir)\3830299150\1.7\Assemblies</RimExodusMapsReferenceDir>
   </PropertyGroup>
 
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
@@ -37,6 +38,7 @@
     <Reference Include="UnityStubs"><HintPath>$(RimWorldDir)\UnityStubs.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(HarmonyPath)</HintPath><Private>false</Private></Reference>
     <Reference Include="RimExodus"><HintPath>$(RimExodusReferenceDir)\RimExodus.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RimExodus.Maps"><HintPath>$(RimExodusMapsReferenceDir)\RimExodus.Maps.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="RimWorldWaves"><HintPath>$(WavesReferenceDir)\RimWorldWaves.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
@@ -45,5 +47,6 @@
     <Error Condition="!Exists('$(HarmonyPath)')" Text="Harmony not found: $(HarmonyPath)" />
     <Error Condition="!Exists('$(RimExodusReferenceDir)\RimExodus.dll')" Text="RimExodus not found: $(RimExodusReferenceDir)" />
     <Error Condition="!Exists('$(WavesReferenceDir)\RimWorldWaves.dll')" Text="Waves not found: $(WavesReferenceDir)" />
+    <Error Condition="!Exists('$(RimExodusMapsReferenceDir)\RimExodus.Maps.dll')" Text="RimExodus.Maps not found: $(RimExodusMapsReferenceDir)" />
   </Target>
 </Project>

@@ -28,8 +28,9 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 | 波浪只出现在当前地图，过缝就停 | `SectionLayer_Waves` 不在邻图合成白名单 | 把邻图的浪面层补进同一个合成（带平移矩阵、renderQueue 排序） |
 | 地图边界处浪线按"岸边"收掉 | Waves 的岸线距离场只在图内算，图外默认"干燥陆地" | `WavesApi.AddShoreBeyondMap`：图外每一格按邻居偏移找回真正覆盖它的邻图，问真实的距离/强度/遮挡；**休眠邻图也回答**（`MapParent_SeamlessTile.neighbors` / `SeamlessTileManager.neighbors`） |
 | 河流 / 湖泊在缝另一侧消失 | `RimWorldRivers.SectionLayer_Rivers` 不在白名单 | 按类型名补收（装了 Living Waters 才生效） |
-| 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②**邻居地图不被天气 tick，`snowGrid` 是 0** | 能补①；②是数据问题，补层也画不出雪（见 §五） |
+| 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②**邻居地图不被天气 tick，`snowGrid` 是 0** | 补层 + **临时镜像雪深**：把宿主图对应格的雪深写进邻图 `snowGrid`，重建雪层后原样还原（不改存档、无副作用） |
 | 雪檐 / 树上的雪在邻居上没有 | `SnowOnTrees.TraufenSchicht` 不在白名单 | 按类型名补收（装了 Weather Reimagined 才生效） |
+| WR 阴影不画在邻居上 | `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（Graphics.DrawMesh），不在子网格里 | 用 `MapDrawCapture` 捕获绘制、乘邻图平移矩阵后交给主 mod 的 framework 命令队列 |
 
 ---
 
@@ -62,7 +63,8 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 | `RimWorldWaves.SectionLayer_Waves` | RimWorld: Waves | 有专属 `fieldVersion` / `glow` 处理 |
 | `Verse.SectionLayer_Snow` | 原版 | 水/雪的顶点色层；只有邻图 `snowGrid > 0` 才画得出东西 |
 | `RimWorldRivers.SectionLayer_Rivers` | Living Waters | 河流/湖泊水面、岸、冰 |
-| `SnowOnTrees.TraufenSchicht` | Weather Reimagined | 雪檐；`SchattenSchicht`/`LiveSchatten` 自己重写 `DrawLayer`，走 `Graphics.DrawMesh`，不在子网格里，收不了 |
+| `SnowOnTrees.TraufenSchicht` | Weather Reimagined | 雪檐（子网格） |
+| `LivingWeather.SchattenSchicht` / `LivingWeather.LiveSchatten` | Weather Reimagined | 重写了 `DrawLayer`（直接 `Graphics.DrawMesh`），走 **② 捕获绘制**：`MapDrawCapture.Collect(layer.DrawLayer, 平移矩阵, CollectFrameworkCommand)` |
 
 ## 三、图外岸线（Waves）
 
@@ -95,10 +97,10 @@ Waves 只在当前地图内建距离场；图外默认"远离海的干燥陆地"
 
 **限制（重要）**
 
-1. **邻居地图不被天气 tick**：`snowGrid` 是每张地图自己的状态，只有被 tick 的地图才会下雪。
-   所以冬天"只有当前地图有雪、邻图黑/秃"不是层没画，而是**邻图根本没雪数据**；
-   补 `SectionLayer_Snow` 只能画"已经存在的雪"，画不出不存在的雪。要视觉上统一，
-   需要把当前图的雪深镜像到邻图（会改存档数据）或自建一层用当前图的雪深画到邻图（工作量较大，未做）。
+1. **邻居地图不被天气 tick，`snowGrid` 是 0**：这是"冬天只有当前图有雪"的根。
+   本包 v1.2 用**临时镜像**解决：重建邻图某个 section 的雪层之前，把宿主图对应格（按 `offset` 对齐）
+   的雪深临时写进邻图 `snowGrid`，`Regenerate()` 之后**原样还原**——不改存档、不留副作用；
+   每个 section 最多每 120 帧重建一次，每帧最多 8 个 section。邻图自己有真实雪（`TotalDepth > 0.5`）时不镜像。
 2. **天气（下雨/下雪/雾）是 `SkyOverlay`**：`CameraDriver.Update → Find.CurrentMap.weatherManager.DrawAllWeather()`，
    只画当前地图的天空；native 渲染也救不了。这是引擎设计，不是本包能修的。
 3. **Quiet Wonders 的粒子是 FleckSystem**：`Map.MapUpdate` 里 `flecks.FleckManagerDraw()`，

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModMetaData>
-  <name>RimExodus × Waves — 连成一片的海</name>
+  <name>RimExodus Visual Compat — 邻图视觉兼容</name>
   <author>Lenovo</author>
   <packageId>RimExodus.WavesCompat</packageId>
-  <modVersion>1.0.0</modVersion>
+  <modVersion>1.1.0</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
@@ -35,62 +35,26 @@
     <li>RimExodus.SeamlessWorld</li>
     <li>patrickschwarzer.waves</li>
   </loadAfter>
-  <description>【让 RimExodus 的海连成一片：波浪不再在地图边界处一刀切。】
+  <description>MAKES RIMEXODUS'S NEIGHBOURING MAPS LOOK WHOLE: per-map visual layers (waves, rivers, snow, eaves) now render on the neighbouring maps too, and the sea no longer stops at the map border.
 
-RimExodus 让相邻地块的地图在视觉与操作上连续，但 RimWorld: Waves 的浪面只画“当前地图”：
-它的浪面层（SectionLayer_Waves）不在 RimExodus 邻图合成的白名单里，图外那一整片海是平的，
-地图边界就是浪的硬切边；Waves 还会把图外默认当成干燥陆地，岸线距离场在边界附近按“岸边”收缩。
+RimExodus stitches adjacent tile maps into one continuous world, but its neighbour composite only collects Terrain / ThingsGeneral / LightingOverlay / FogOfWar. Every visual layer that each map maintains for itself is therefore drawn on the current map only, and the map border becomes a hard edge.
 
-本包只做一件事：让 Waves 把“这张图的海和周围地图的海”当成一个整体。
-不改 RimExodus / Waves 的任何文件，只用自己的 Harmony 补丁 + Waves 官方 API（WavesApi，API 4）。
+This pack adds those layers to RimExodus's own neighbour composite, without touching any upstream mod. It borrows the base mod's private CollectLayer so the neighbour transform, render-queue sort and depth grouping stay exactly as the base mod does them.
 
-【本包做了什么】
-· 邻图浪面进合成：在 RimExodus 的邻图合成里补收邻图的 SectionLayer_Waves，带同一套平移矩阵与
-  renderQueue 排序 → 波浪直接铺到邻图的海面上，当前图与邻图在接缝处自然接上；
-· 图外岸线由邻图回答：通过 WavesApi.AddShoreBeyondMap 注册提供者——Waves 问“图外这一格是什么”时，
-  按 RimExodus 的邻居偏移找到真正覆盖该格的邻图，向那张图自己的岸线距离场查询距离 / 强度 / 可达 /
-  遮挡 / 冻结 / 净空，于是“这片海连着那片海”对 Waves 是一个整体；
-· 跟随 Waves 自己的重建节奏（Dirty / fieldVersion / 每帧最多 3 个 section），不会每帧全量重建。
+Layers collected when the owning mod is installed:
+- RimWorld: Waves - SectionLayer_Waves (waves run on across the seam)
+- RimWorld: Living Waters - SectionLayer_Rivers (rivers and lakes continue)
+- Vanilla snow - SectionLayer_Snow (winter neighbours are snowy too)
+- Weather Reimagined - SnowOnTrees.TraufenSchicht (snow on eaves)
 
-【设置】绘制邻图波浪 / 图外岸线由邻图回答 / 诊断日志，默认全开（日志默认关），可单独关闭做 A/B。
+For Waves it also registers a WavesApi.AddShoreBeyondMap provider, so "what is beyond the map edge" is answered from the neighbouring map's real shore field (live or dormant), instead of the default dry land - that is what removes the fake coastline/foam line along map edges.
 
-【已知限制】
-· 浪面纹样的噪声与 UV 用的是每张地图自己的局部坐标（Waves 内部实现），大尺度浪线 / 水色连续，
-  细碎泡沫纹理在接缝处可能换相；
-· 邻图上只画浪面网格，不生成浪花粒子（spray / fleck）与拍岸声；
-· 只在 RimExodus 的“背景合成”渲染路径下工作；若开启原生邻图渲染（native neighbour rendering），
-  邻图整图绘制，Waves 自己会画过去，本包自动闲置。
+Not covered, by engine design: weather SkyOverlays (rain, snowfall, fog). CameraDriver.Update asks only Find.CurrentMap's weatherManager to draw them, so rain/snow particles belong to the current map's sky and are not drawn per neighbouring map.
 
-需要同时启用 Harmony、RimExodus Framework、RimExodus — Seamless World 与 RimWorld: Waves（1.7）。
-许可证：MIT。
-源码仓库：https://github.com/jessefjxm/RimExodusWaves
+Settings: draw neighbour waves / draw other neighbour layers / shore beyond the map / debug log. All on by default (log off), each can be switched off for A/B.
 
----
+Requires Harmony, RimExodus Framework, RimExodus - Seamless World and RimWorld: Waves. Optional: Living Waters, Weather Reimagined, any mod using standard SectionLayers.
 
-THE SEA, MADE WHOLE. RimExodus stitches adjacent tile maps into one continuous world, but RimWorld: Waves
-draws its surf only on the current map: the wave layer (SectionLayer_Waves) is missing from RimExodus's
-neighbour-composite whitelist, so the sea beyond the map border is flat and the border itself is a hard cut.
-Waves also treats everything outside the map as dry land, so its shore distance field collapses at the edge.
-
-This pack makes Waves see the whole sea as one body, without touching either mod. It uses only its own
-Harmony postfix and the official Waves API (WavesApi, API 4):
-
-· Neighbour surf: the neighbours' SectionLayer_Waves is added to RimExodus's own neighbour composite, with
-  the same transform and the same render-queue sort, so waves run onto the neighbouring maps and meet the
-  current map's waves at the seam.
-· Shore beyond the map: a WavesApi.AddShoreBeyondMap provider maps every off-map cell back to the
-  neighbouring map that really covers it (through RimExodus's neighbour offset) and answers from that map's
-  own shore field: distance, strength, reach, cover, frozen, blocked, clearance.
-· The neighbour surf follows Waves' own rebuild rhythm (Dirty / fieldVersion / at most 3 sections per frame).
-
-Settings: draw neighbour waves, shore beyond the map, debug log. All on by default (log off); each can be
-turned off for A/B.
-
-Known limits: wave texture noise and UVs use each map's local cell coordinates, so broad crests and water
-colour run on but fine foam patterns may shift phase at a seam; neighbouring maps get the wave mesh only
-(no spray flecks or surf sound); the pack idles when RimExodus's native neighbour rendering is enabled,
-because Waves then draws those maps by itself.
-
-Requires Harmony, RimExodus Framework, RimExodus — Seamless World and RimWorld: Waves (1.7). MIT licence.
-Source: https://github.com/jessefjxm/RimExodusWaves</description>
+Source: https://github.com/jessefjxm/RimExodusWaves
+MIT licence.</description>
 </ModMetaData>

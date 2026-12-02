@@ -10,11 +10,16 @@ namespace RimExodusWaves
     /// Waves 的 “the sea beyond the map edge” 提供者（WavesApi.AddShoreBeyondMap，API 4）。
     ///
     /// Waves 只在当前地图内建距离场；地图以外它默认当作“远离海的干燥陆地”，于是浪线在地图边界处
-    /// 会按“岸边”收掉。RimExodus 的邻图是真实地形（与当前图同一套世界噪声，content 对齐），
-    /// 所以图外一格的世界位置可以直接落到某张活的邻图上，向那张邻图自己的 ShoreField 问
-    /// 距离/强度/遮挡等值，Waves 就能把“这片海连着那片海”当成一个整体来画。
+    /// 会按“岸边”收掉（在地图边缘画出一圈假海岸/假泡沫）。RimExodus 的邻图是真实地形，所以图外一格
+    /// 可以直接落到某张邻图上，向那张图自己的 ShoreField 问距离/强度/遮挡等值。
     ///
-    /// 约定：NeighborInfo.offset 是显示偏移（与 SeamlessTileRenderer 合成邻图时同一个矩阵），
+    /// 邻居来源：
+    ///   1) 主 mod 的 SeamlessTileGraph.PopulateNeighbors（活的直接邻居，带休眠过滤）；
+    ///   2) 若 1 没覆盖到（例如外侧邻图正在休眠、被主 mod 从渲染/邻接里过滤掉），退回读地图自己的
+    ///      NeighborLink 表（MapParent_SeamlessTile.neighbors / SeamlessTileManager.neighbors，都是公开字段），
+    ///      休眠的图也照样回答——否则边界会被 Waves 当成海岸，画出那条白线。
+    ///
+    /// 约定：NeighborInfo.offset / NeighborLink.offset 是显示偏移（与 SeamlessTileRenderer 合成邻图时同一个矩阵），
     /// 因此宿主格 (x,z) 对应邻图格 (x - offset.x, z - offset.z)。
     /// </summary>
     public static class ShoreBeyond
@@ -61,7 +66,7 @@ namespace RimExodusWaves
             catch (Exception error)
             {
                 // 绝不能把异常抛回 Waves：它会把提供者永久摘掉。
-                Log.ErrorOnce("[RimExodus.Waves] shore-beyond query failed: " + error, 0x5EA0BE01);
+                Log.ErrorOnce("[RimExodus.Compat] shore-beyond query failed: " + error, 0x5EA0BE01);
                 return false;
             }
             finally
@@ -75,30 +80,62 @@ namespace RimExodusWaves
             neighbour = null;
             localX = localZ = 0;
 
+            // 1) 活着的直接邻居（主 mod 语义，带休眠过滤）
             var list = scratch ?? (scratch = new List<SeamlessTileGraph.NeighborInfo>());
             list.Clear();
             try { SeamlessTileGraph.PopulateNeighbors(host, list); }
             catch (Exception error)
             {
-                Log.ErrorOnce("[RimExodus.Waves] neighbour lookup failed: " + error, 0x5EA0BE02);
-                return false;
+                Log.ErrorOnce("[RimExodus.Compat] neighbour lookup failed: " + error, 0x5EA0BE02);
             }
 
             for (var i = 0; i < list.Count; i++)
             {
                 var info = list[i];
-                var candidate = info.map;
-                if (candidate == null || candidate.Disposed) continue;
-                var lx = x - info.offset.x;
-                var lz = z - info.offset.z;
-                if (lx < 0 || lz < 0 || lx >= candidate.Size.x || lz >= candidate.Size.z) continue;
-                neighbour = candidate;
-                localX = lx;
-                localZ = lz;
-                return true;
+                if (TryTake(info.map, x - info.offset.x, z - info.offset.z, out neighbour, out localX, out localZ))
+                    return true;
+            }
+
+            // 2) 地图自己的邻居表（含休眠图）——避免边界被当成海岸画出白线
+            var links = LinksOf(host);
+            if (links == null) return false;
+            for (var i = 0; i < links.Count; i++)
+            {
+                var link = links[i];
+                var candidate = link?.neighbor?.Map;
+                if (candidate == null) continue;
+                if (TryTake(candidate, x - link.offset.x, z - link.offset.z, out neighbour, out localX, out localZ))
+                    return true;
             }
 
             return false;
+        }
+
+        private static bool TryTake(Map candidate, int lx, int lz, out Map neighbour, out int localX, out int localZ)
+        {
+            neighbour = null;
+            localX = localZ = 0;
+            if (candidate == null || candidate.Disposed) return false;
+            if (lx < 0 || lz < 0 || lx >= candidate.Size.x || lz >= candidate.Size.z) return false;
+            neighbour = candidate;
+            localX = lx;
+            localZ = lz;
+            return true;
+        }
+
+        private static List<NeighborLink> LinksOf(Map map)
+        {
+            try
+            {
+                if (map.Parent is MapParent_SeamlessTile parent) return parent.neighbors;
+                var manager = map.GetComponent<SeamlessTileManager>();
+                return manager != null ? manager.neighbors : null;
+            }
+            catch (Exception error)
+            {
+                Log.ErrorOnce("[RimExodus.Compat] neighbour link table failed: " + error, 0x5EA0BE05);
+                return null;
+            }
         }
     }
 }

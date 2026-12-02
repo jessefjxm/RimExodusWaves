@@ -1,21 +1,19 @@
-# RimExodus × Waves — 连成一片的海
+# RimExodus Visual Compat — 邻图视觉兼容
 
-## **让 RimWorld: Waves 的波浪跨过 RimExodus 的地图边界，把相邻地图的海当成同一片海来画。**
+## **让"只画当前地图"的视觉模组，在 RimExodus 的邻图上也画出来。**
 
 RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界：地面、物件、雾、光照都能跨过接缝。
-但 RimWorld: Waves 的浪面只画**当前地图**——地图边界就是浪的硬切边，图外那一整片海是平的。
+但它的邻图合成是**白名单**——只收 `SectionLayer_Terrain / ThingsGeneral / LightingOverlay / FogOfWar`
+（外加 Watergen 水深）。任何"每张地图各自维护"的视觉层（波浪、河流、积雪、雪檐……）都不在名单里，
+于是只画当前地图，地图边界就是一刀切。
 
-本包只做一件事：**让 Waves 把"这张图的海和周围地图的海"当成一个整体。**
-不改 RimExodus、也不改 Waves 的任何文件，只用自己的 Harmony 补丁 + Waves 官方 API（`WavesApi`，API 4）。
+本包按**类型名**把这些层补进 RimExodus 自己的邻图合成管线（`SeamlessTileRenderer.CollectLayer`），
+平移矩阵、renderQueue 排序、深度分组全部沿用主 mod 的实现；不改任何上游 mod 的文件。
 
-> 一句话：RimExodus 让**地图**连起来；本包让**海**也连起来。
+> 一句话：RimExodus 让**地图**连起来；本包让**地图上的视觉层**也连起来。
 
-![连成一片的海](docs/screenshots/02-waves-across-the-seam.jpg)
-![海岸与浪](docs/screenshots/04-bay-in-the-rain.jpg)
-
-**依赖**：Harmony（`brrainz.harmony`）→ RimExodus Framework（`RimExodus.Framework`）→
-RimExodus — Seamless World（`RimExodus.SeamlessWorld`）→ RimWorld: Waves（`patrickschwarzer.waves`）→ 本包（`RimExodus.WavesCompat`）。
-**支持** 1.7。
+**依赖**：Harmony → RimExodus Framework → RimExodus — Seamless World → RimWorld: Waves → 本包（`RimExodus.WavesCompat`）。
+可选：Living Waters（河流）、Weather Reimagined（雪檐）。**支持** 1.7。
 
 - **源码仓库**：<https://github.com/jessefjxm/RimExodusWaves>
 - **Steam 创意工坊**：<https://steamcommunity.com/sharedfiles/filedetails/?id=3848620944>
@@ -27,9 +25,11 @@ RimExodus — Seamless World（`RimExodus.SeamlessWorld`）→ RimWorld: Waves�
 
 | 现象 | 原因 | 本包 |
 |---|---|---|
-| 波浪只出现在当前地图，过缝就停 | RimExodus 的邻图合成只收地形 / 静态物 / 光照 / 战雾四层，Waves 的浪面层不在名单里 | 把邻图的 `SectionLayer_Waves` 补进同一个合成，带同一套平移矩阵与 renderQueue 排序 |
-| 地图边界处浪线按"岸边"收掉 | Waves 的岸线距离场只在图内算，图外默认"干燥陆地" | 用 `WavesApi.AddShoreBeyondMap`：图外每一格按 RimExodus 的邻居偏移找回真正覆盖它的邻图，问那张图真实的距离/强度/遮挡 |
-| 接缝两侧浪面对不上 | 每张图的浪面各自按自己的岸线场生成 | 邻图浪面与当前图浪面在接缝处共用同一套世界地形与岸线口径（纹理相位限制见 §六） |
+| 波浪只出现在当前地图，过缝就停 | `SectionLayer_Waves` 不在邻图合成白名单 | 把邻图的浪面层补进同一个合成（带平移矩阵、renderQueue 排序） |
+| 地图边界处浪线按"岸边"收掉 | Waves 的岸线距离场只在图内算，图外默认"干燥陆地" | `WavesApi.AddShoreBeyondMap`：图外每一格按邻居偏移找回真正覆盖它的邻图，问真实的距离/强度/遮挡；**休眠邻图也回答**（`MapParent_SeamlessTile.neighbors` / `SeamlessTileManager.neighbors`） |
+| 河流 / 湖泊在缝另一侧消失 | `RimWorldRivers.SectionLayer_Rivers` 不在白名单 | 按类型名补收（装了 Living Waters 才生效） |
+| 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②**邻居地图不被天气 tick，`snowGrid` 是 0** | 能补①；②是数据问题，补层也画不出雪（见 §五） |
+| 雪檐 / 树上的雪在邻居上没有 | `SnowOnTrees.TraufenSchicht` 不在白名单 | 按类型名补收（装了 Weather Reimagined 才生效） |
 
 ---
 
@@ -39,121 +39,89 @@ RimExodus — Seamless World（`RimExodus.SeamlessWorld`）→ RimWorld: Waves�
 
 - `SectionLayer_Terrain`
 - `SectionLayer_ThingsGeneral`
-- `SectionLayer_LightingOverlay`（换成纯 glow 材质）
+- `SectionLayer_LightingOverlay`（只取 glow 材质）
 - `SectionLayer_FogOfWar`
-- 外加 `CollectNeighborWaterDepth`（只收 `SectionLayer_Watergen`，走水深子相机）
+- 另有 `CollectNeighborWaterDepth`（Watergen）
 
-Waves 的浪面是 `RimWorldWaves.SectionLayer_Waves`（每 17×17 一个 mesh），**不在这个白名单里**，
-所以邻图的浪面 mesh 从来没被提交过。
+**不在名单里的层，一律只有当前地图有。** 这是所有"只画当前地图"现象的同一个根。
 
-Waves 自己还有第二层假设：`ShoreField` 的符号距离场只在**本图**内做 chamfer；图外的格走
-`Beyond()` → `WavesApi.AskShoreBeyond`，没有提供者时按"干燥陆地"回答。于是地图边界处：
+## 二、怎么补
 
-- 浪面在边界处停下（没有邻图的 mesh）；
-- 边界一格的岸线强度/距离按"岸"收（没有图外数据）。
+`WaveLayerBridge`（Postfix 挂在 `CollectNeighborLayers`）对每个邻图 section：
 
-## 二、本包怎么做的
+1. 用与主 mod 完全相同的视区换算（`hostViewRect.MovedBy(-offset).ClipInsideMap(neighbour)`）和
+   `Matrix4x4.TRS(offset)`；
+2. 对名单里的每个类型，`section.GetLayer(type)` 取层；`Visible == false` 跳过；
+3. `Dirty` 或 Waves 的 `fieldVersion` 过期就按每帧 3 个 section 的节流重建；
+4. 反射调用主 mod 的 `private void CollectLayer(Section, Matrix4x4, Type, Material)`。
 
-| # | 做什么 | 落点 |
+名单（按类型名，存在才收，拿不到就跳过）：
+
+| 类型 | 来源 | 备注 |
 |---|---|---|
-| ① | 邻图浪面进合成 | Harmony Postfix `SeamlessTileRenderer.CollectNeighborLayers` → 调主 mod 自己的 `CollectLayer()` 追加 `SectionLayer_Waves`；命令进入主 mod 的 `drawCommands` 列表，平移矩阵、renderQueue 排序、framework / 即时 / 命令缓冲三条提交路径全部沿用 |
-| ② | 图外岸线由邻图回答 | `WavesApi.AddShoreBeyondMap`：图外格 (x,z) 按 `NeighborInfo.offset` 落回某张活的邻图（`lx = x - offset.x`），向那张图的 `ShoreLayout` 问距离/强度/可达/遮挡/冻结/净空，填 `ShoreCell`；带递归保护，异常一律吞掉返回 false（Waves 会把抛异常的提供者永久摘掉） |
-| ③ | 跟 Waves 自己的重建节奏 | `Dirty` / `fieldVersion != ShoreField.VersionOf` 才 `Regenerate()`，每帧最多 3 个 section（照抄 Waves 的 `TakeRebuild()` 节流）；glow 子网格的 `disabled` 按 `WaveMaterials.Glowing` 同步 |
+| `RimWorldWaves.SectionLayer_Waves` | RimWorld: Waves | 有专属 `fieldVersion` / `glow` 处理 |
+| `Verse.SectionLayer_Snow` | 原版 | 水/雪的顶点色层；只有邻图 `snowGrid > 0` 才画得出东西 |
+| `RimWorldRivers.SectionLayer_Rivers` | Living Waters | 河流/湖泊水面、岸、冰 |
+| `SnowOnTrees.TraufenSchicht` | Weather Reimagined | 雪檐；`SchattenSchicht`/`LiveSchatten` 自己重写 `DrawLayer`，走 `Graphics.DrawMesh`，不在子网格里，收不了 |
 
-改动落点（完整 patch 清单）：
+## 三、图外岸线（Waves）
 
-| 目标 | 方式 | 文件 |
+Waves 只在当前地图内建距离场；图外默认"远离海的干燥陆地"，于是地图边界会按"岸边"收掉，
+画出一圈假海岸/假泡沫。提供者把图外格映射到邻图格（`(x,z) - offset`），向那张图自己的
+`ShoreField` 问 `Distance / Strength / Reach / Covered / Frozen / Blocked / Clearance`。
+
+邻居来源两级：
+1. `SeamlessTileGraph.PopulateNeighbors`（主 mod 语义，带休眠过滤）；
+2. 没覆盖到时，读地图自己的 `NeighborLink` 表（`MapParent_SeamlessTile.neighbors` /
+   `SeamlessTileManager.neighbors`，都是公开字段），**休眠图也回答**——否则边界会被当成海岸。
+
+## 四、设置
+
+| 设置 | 默认 | 作用 |
 |---|---|---|
-| `RimExodus.SeamlessTileRenderer.CollectNeighborLayers(Map, IntVec3, Vector3, CellRect)` | Postfix（private 方法） | `Source/WaveLayerBridge.cs` |
-| `WavesApi.AddShoreBeyondMap` | 运行期注册提供者 | `Source/ShoreBeyond.cs` |
-| `SectionLayer_Waves.regenerate` / `fieldVersion` / `glow` | 反射（拿不到就降级为不画） | `Source/WaveLayerBridge.cs` |
-| `WaveMaterials.FrameUpdate` / `Glowing` | 反射（拿不到就跳过） | `Source/WaveLayerBridge.cs` |
+| 绘制邻图波浪 | 开 | Waves 浪面补到邻图 |
+| 绘制邻图其他视觉层 | 开 | 积雪 / 河流 / 雪檐（装了对应 mod 才生效） |
+| 图外岸线由邻图回答 | 开 | Waves 的 beyond-map 提供者 |
+| 诊断日志 | 关 | 每 300 帧一条收集统计（注意：Waylith 的日志文件只落 WARN/ERROR，`Log.Message` 要在游戏内日志窗口看） |
 
-所有反射目标都"找不到就降级、不抛异常"；`CollectNeighborLayers` 的补丁整体 try/catch。
+## 五、已验证 / 限制（2026-12-02 实机）
 
-## 三、设置项
+**已验证**
 
-| 设置 | 默认 | 说明 |
-|---|---|---|
-| 绘制邻图波浪（Boundless sea waves） | 开 | 把邻图的 Waves 浪面也画出来 |
-| 图外岸线由邻图回答（Shore beyond the map） | 开 | 通过 `WavesApi.AddShoreBeyondMap` 回答图外每一格 |
-| 诊断日志（每 300 帧一条） | 关 | `Player.log` 里记录每个邻图收集到的浪面 section 数 |
+- 1.7.5026 + 用户完整 mod 列表（134 个）+ 冬天地图进档：本包加载（设置页出现 "RimExodus Visual Compat"），
+  无异常日志；邻图**地形/物件确实由主 mod 合成**（能看到邻图的树、岩石、地形）。
+- 存档数据核对：当前地图 `snowGrid` 23018/62500 格有雪（最深 1.0），
+  **邻图 `snowGrid` 全 0**（解压 `depthGridDeflate` 逐格统计）。
 
-前两项可单独关闭做 A/B：关掉第一项，外海立刻恢复成"平"的（只留当前图岸边一圈浪）。
+**限制（重要）**
 
-## 四、构建与安装
+1. **邻居地图不被天气 tick**：`snowGrid` 是每张地图自己的状态，只有被 tick 的地图才会下雪。
+   所以冬天"只有当前地图有雪、邻图黑/秃"不是层没画，而是**邻图根本没雪数据**；
+   补 `SectionLayer_Snow` 只能画"已经存在的雪"，画不出不存在的雪。要视觉上统一，
+   需要把当前图的雪深镜像到邻图（会改存档数据）或自建一层用当前图的雪深画到邻图（工作量较大，未做）。
+2. **天气（下雨/下雪/雾）是 `SkyOverlay`**：`CameraDriver.Update → Find.CurrentMap.weatherManager.DrawAllWeather()`，
+   只画当前地图的天空；native 渲染也救不了。这是引擎设计，不是本包能修的。
+3. **Quiet Wonders 的粒子是 FleckSystem**：`Map.MapUpdate` 里 `flecks.FleckManagerDraw()`，
+   旧合成器不画邻图 fleck；native 渲染（`nativeNeighborRendering=true`）会画，旧路径要自己做偏移绘制。
+4. WR 的 `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（直接 `Graphics.DrawMesh`），
+   子网格收集不到；要支持得单独绘制。
 
-```text
+## 六、构建
+
+```powershell
 cd src\RimExodusWaves\Source
 dotnet build RimExodusWaves.csproj -c Release -p:NuGetAudit=false
 ```
 
-csproj 默认引用（可 `-p:` 覆盖）：
+默认引用：游戏根目录（可用 `-p:RimWorldDir=` 覆盖）、工坊 Harmony `2009463077`、
+RimExodus `3790423611`、Waves `3831078430`。产物 `1.7/Assemblies/RimExodusWaves.dll`，
+装机目录 `RimWorld\Mods\RimExodusWaves`。
 
-| 项 | 默认路径 |
-|---|---|
-| 游戏 | `D:\program\steam\steamapps\common\RimWorld` |
-| Harmony | `…\workshop\content\294100\2009463077\1.7\Assemblies\0Harmony.dll` |
-| RimExodus | `…\workshop\content\294100\3790423611\1.7\Assemblies\RimExodus.dll` |
-| Waves | `…\workshop\content\294100\3831078430\1.7\Assemblies\RimWorldWaves.dll` |
+## 七、English summary
 
-装机 = `About/` + `LoadFolders.xml` + `Languages/` + `LICENSE` + `1.7/Assemblies/RimExodusWaves.dll`
-放进 `RimWorld\Mods\RimExodusWaves`（`Source/`、`docs/` 不需要随包分发）。
-
-## 五、验收（Anode 座位实机，2026-11-30）
-
-- 存档：`无名安息处1`（当前图 300×300，视角在海面）；同一视角、暂停、同缩放做 A/B。
-- 关「绘制邻图波浪」：整片外海是平的，只有当前图岸边一圈浪。
-- 开：同一片海面铺满 Waves 的浪线/泡沫，一直铺到屏幕边缘；接缝处没有硬切边。
-- 量化：`diff>8` 的像素占 **44.2%**，水区上方四块 70–90%。
-- 游戏内 mod 列表与设置页确认加载；没有 ErrorOnce（Waves 的 `AskShoreBeyond` 会把抛异常的提供者摘掉）。
-
-## 六、已知限制
-
-1. **纹理相位**：Waves 的 UV/噪声全部用每张图自己的局部格坐标（`BodyUv = x/40, z/40`、
-   `ShoreUv u=(x*0.8+z*0.6)/54`、`Warped(x,z)` 用局部整数格做 lattice）。大尺度浪线 / 水色连续，
-   细碎泡沫纹理在接缝处可能换相。这是 Waves 内部实现；要彻底连续得改它十几个 private UV/噪声函数，
-   而且 RimExodus 本身有球面 holonomy（同一套全局坐标不可能让所有接缝同时对齐）。
-2. **邻图只画浪面网格**：不生成浪花粒子（spray / fleck）和拍岸声（`ThrowSpray` / `SurfSound` 不跑）。
-3. **只在背景合成路径下工作**：若开启 RimExodus 的 `nativeNeighborRendering`，邻图整图绘制，
-   Waves 自己会画过去，本包补丁自动闲置（不冲突）。
-4. **性能**：邻图浪面随主 mod 的视区裁剪；每帧最多重建 3 个 section。未做帧率对比，若卡先关诊断日志。
-
----
-
-## English summary
-
-**RimExodus × Waves — the sea, made whole: RimWorld: Waves' surf runs on across RimExodus's map borders.**
-
-RimExodus (Seamless World) stitches adjacent tile maps into one continuous world, but RimWorld: Waves
-draws its surf only on the current map: its wave layer (`SectionLayer_Waves`) is missing from RimExodus's
-neighbour-composite whitelist, so the sea beyond the map border is flat and the border itself is a hard
-cut. Waves also treats everything outside the map as dry land, so its shore distance field collapses at
-the edge.
-
-This pack makes Waves see the whole sea as one body, without touching either mod. It uses only its own
-Harmony postfix and the official Waves API (`WavesApi`, API 4):
-
-- **Neighbour surf**: the neighbours' `SectionLayer_Waves` is added to RimExodus's own neighbour composite,
-  with the same transform and the same render-queue sort, so waves run onto the neighbouring maps and meet
-  the current map's waves at the seam.
-- **Shore beyond the map**: a `WavesApi.AddShoreBeyondMap` provider maps every off-map cell back to the
-  neighbouring map that really covers it (through RimExodus's neighbour offset) and answers from that map's
-  own shore field: distance, strength, reach, cover, frozen, blocked, clearance.
-- **Rebuild rhythm**: the neighbour surf follows Waves' own rebuild rhythm (Dirty / fieldVersion / at most
-  3 sections per frame); glow submeshes follow `WaveMaterials.Glowing`.
-
-Settings: draw neighbour waves, shore beyond the map, debug log. All on by default (log off); each can be
-turned off for A/B.
-
-Known limits: wave texture noise and UVs use each map's local cell coordinates, so broad crests and water
-colour run on but fine foam patterns may shift phase at a seam; neighbouring maps get the wave mesh only
-(no spray flecks or surf sound); the pack idles when RimExodus's native neighbour rendering is enabled,
-because Waves then draws those maps by itself. Every reflection target degrades safely when it cannot be
-found.
-
----
-
-## License
-
-MIT — see [LICENSE](LICENSE). You may copy, modify and redistribute this code; keep the copyright notice.
+Makes per-map visual layers of neighbouring maps visible through RimExodus's neighbour composite:
+waves (RimWorld: Waves), rivers (Living Waters), snow (vanilla) and snow eaves (Weather Reimagined),
+plus a WavesApi.AddShoreBeyondMap provider that answers "what is beyond the map edge" from the
+neighbouring map's own shore field (live or dormant). Weather SkyOverlays (rain/snowfall/fog) remain
+current-map-only by engine design; neighbour maps are not weather-ticked, so their snowGrid is zero
+and no layer collection can invent snow.

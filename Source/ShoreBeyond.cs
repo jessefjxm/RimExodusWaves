@@ -28,16 +28,39 @@ namespace RimExodusWaves
         [ThreadStatic]
         private static int depth;
 
+        // 诊断：每个 map 被问了多少次 beyond、多少次没答上来（答案=false 会让 Waves 当成干燥陆地 → 岸边泡沫）。
+        private static readonly Dictionary<int, int[]> counters = new Dictionary<int, int[]>();
+
+        internal static void CountAsk(Map map, bool answered)
+        {
+            if (map == null) return;
+            var id = map.uniqueID;
+            if (!counters.TryGetValue(id, out var c)) { c = new int[2]; counters[id] = c; }
+            c[0]++;
+            if (!answered) c[1]++;
+        }
+
+        internal static string CountersText()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var kv in counters)
+            {
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(kv.Key).Append(':').Append(kv.Value[0]).Append('/').Append(kv.Value[1]);
+            }
+            return sb.ToString();
+        }
+
         [ThreadStatic]
         private static List<SeamlessTileGraph.NeighborInfo> scratch;
 
         public static bool Ask(Map map, int x, int z, out ShoreCell cell)
         {
             cell = default;
-            if (WavesCompatMod.Settings != null && !WavesCompatMod.Settings.shoreBeyond) return false;
             if (map == null || map.Disposed) return false;
             // Waves 只会问图外的格；图内格由它自己的距离场回答。
             if (x >= 0 && z >= 0 && x < map.Size.x && z < map.Size.z) return false;
+            if (WavesCompatMod.Settings != null && !WavesCompatMod.Settings.shoreBeyond) return false;
             if (depth > 0) return false;
 
             depth++;
@@ -61,12 +84,14 @@ namespace RimExodusWaves
                     frozen: shore.Frozen(localX, localZ),
                     blocked: shore.Blocked(localX, localZ),
                     clearance: shore.Clearance(localX, localZ));
+                CountAsk(map, true);
                 return true;
             }
             catch (Exception error)
             {
                 // 绝不能把异常抛回 Waves：它会把提供者永久摘掉。
                 Log.ErrorOnce("[RimExodus.Compat] shore-beyond query failed: " + error, 0x5EA0BE01);
+                CountAsk(map, false);
                 return false;
             }
             finally

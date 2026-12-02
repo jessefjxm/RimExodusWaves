@@ -72,6 +72,7 @@ namespace RimExodusWaves
                 originX = origin.x;
                 originZ = origin.y;
                 active = true;
+                BeginCount++;
             }
             catch (Exception error)
             {
@@ -86,6 +87,16 @@ namespace RimExodusWaves
         internal static void End()
         {
             active = false;
+        }
+
+        internal static int BeginCount;
+
+        /// <summary>诊断用：读某图的 tileOrigin（找不到返回 null）。</summary>
+        internal static Vector2? OriginOf(Map map)
+        {
+            if (map == null || tileOriginMethod == null) return null;
+            try { return (Vector2)tileOriginMethod.Invoke(null, new object[] { map }); }
+            catch { return null; }
         }
     }
 
@@ -138,7 +149,7 @@ namespace RimExodusWaves
                 found++;
                 yield return method;
             }
-            Log.Message("[RimExodus.Compat] wave UV seam: patched " + found + "/" + UvMethodNames.Length + " UV functions.");
+            Log.Warning("[RimExodus.Compat] wave UV seam: patched " + found + "/" + UvMethodNames.Length + " UV functions.");
         }
 
         private static void Prefix(ref float x, ref float z)

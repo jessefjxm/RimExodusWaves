@@ -77,14 +77,35 @@ Waves 只在当前地图内建距离场；图外默认"远离海的干燥陆地"
 2. 没覆盖到时，读地图自己的 `NeighborLink` 表（`MapParent_SeamlessTile.neighbors` /
    `SeamlessTileManager.neighbors`，都是公开字段），**休眠图也回答**——否则边界会被当成海岸。
 
+## 三·五、降频地图的 tick 白名单（2026-12）
+
+RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 倍慢）。天气/积雪/结冰需要持续模拟，
+一慢就出现"当前地图有雪/冰，邻图没有"。
+
+本包在 `Map.MapPreTick` / `Map.MapPostTick` 上挂 **Postfix**（Harmony 里 prefix 返回 false 跳过原方法时
+postfix 仍会执行），当这一 tick 确实被降频跳过时（主 mod 的 `SeamlessTickThrottle` 或 framework 的
+`MapTickRates.AllowsMap`；0% 凝固与休眠图不动），只补跑白名单：
+
+- **PreTick**：`WindManagerTick` + `MapTemperatureTick`（结冰/融雪依赖温度）
+- **PostTick**：`WeatherManagerTick` + `WeatherDeciderTick`
+  + **`SteadyEnvironmentEffectsTick`**（降雪/融雪的真正落点：按 `SnowRate`/温度逐格 `AddDepth`）
+  + 水面结冰组件（`MapComponent` 名字含 `Vereisung` / `Freeze` / `Eis` / `Ice`，如 Weather Reimagined 的 `Vereisung`）
+
+其余图级系统（powerNet / 野生生成 / 事件）仍按降频节奏。两个开关：「天气/温度/风全速」「水面结冰全速」。
+
 ## 四、设置
 
 | 设置 | 默认 | 作用 |
 |---|---|---|
-| 绘制邻图波浪 | 开 | Waves 浪面补到邻图 |
-| 绘制邻图其他视觉层 | 开 | 积雪 / 河流 / 雪檐（装了对应 mod 才生效） |
-| 图外岸线由邻图回答 | 开 | Waves 的 beyond-map 提供者 |
-| 诊断日志 | 关 | 每 300 帧一条收集统计（注意：Waylith 的日志文件只落 WARN/ERROR，`Log.Message` 要在游戏内日志窗口看） |
+| 邻图波浪（Waves） | 开 | Waves 浪面补到邻图 |
+| 邻图河流（Living Waters） | 开 | 河流 / 湖泊水面层 |
+| 邻图积雪（原版雪层） | 开 | 雪层补收 + 邻图无雪数据时临时镜像宿主雪深 |
+| 邻图雪檐（WR） | 开 | `SnowOnTrees.TraufenSchicht` |
+| 邻图阴影（WR） | 开 | `SchattenSchicht` / `LiveSchatten` 的 DrawLayer 捕获 |
+| 图外岸线由邻图回答（Waves） | 开 | beyond-map 提供者，休眠邻图也回答 |
+| 天气/温度/风 全速 tick | 开 | 降频跳过的 tick 补跑天气与 `SteadyEnvironmentEffectsTick` |
+| 水面结冰 全速 tick | 开 | 降频跳过的 tick 补跑结冰组件（WR `Vereisung`） |
+| 诊断日志 | 关 | 每 300 帧一条统计（注意：Waylith 的日志文件只落 WARN/ERROR，`Log.Message` 要在游戏内日志窗口看） |
 
 ## 五、已验证 / 限制（2026-12-02 实机）
 

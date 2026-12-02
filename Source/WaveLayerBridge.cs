@@ -55,6 +55,8 @@ namespace RimExodusWaves
         private static readonly List<Type> CaptureLayerTypes = new List<Type>();
 
         private static readonly Type SnowLayerType = typeof(SectionLayer_Snow);
+        private static Type RiversLayerType;
+        private static Type EavesLayerType;
 
         // ---- 捕获绘制 ----
         private static MethodInfo CollectFrameworkCommandMethod;
@@ -85,7 +87,6 @@ namespace RimExodusWaves
         private static bool loggedCollect;
         private static bool loggedSnow;
         private static bool loggedSkipNoHostSnow;
-        private static bool loggedStaleSnow;
 
         internal static bool Available => SectionsRef != null && CollectLayerMethod != null;
 
@@ -154,6 +155,8 @@ namespace RimExodusWaves
             AddSubmesh(typeof(SectionLayer_Snow), "Verse.SectionLayer_Snow");
             AddSubmesh(null, "RimWorldRivers.SectionLayer_Rivers");
             AddSubmesh(null, "SnowOnTrees.TraufenSchicht");
+            RiversLayerType = AccessTools.TypeByName("RimWorldRivers.SectionLayer_Rivers");
+            EavesLayerType = AccessTools.TypeByName("SnowOnTrees.TraufenSchicht");
             AddCapture("LivingWeather.SchattenSchicht");
             AddCapture("LivingWeather.LiveSchatten");
 
@@ -218,8 +221,11 @@ namespace RimExodusWaves
 
             var settings = WavesCompatMod.Settings;
             var wantWaves = settings == null || settings.drawNeighborWaves;
-            var wantExtras = settings == null || settings.drawNeighborLayers;
-            if (!wantWaves && !wantExtras) return;
+            var wantShadows = settings == null || settings.drawNeighborShadows;
+            var wantAnyLayer = settings == null
+                || settings.drawNeighborRivers || settings.drawNeighborSnow
+                || settings.drawNeighborEaves || settings.drawNeighborShadows;
+            if (!wantWaves && !wantAnyLayer) return;
 
             FrameUpdate();
 
@@ -251,11 +257,10 @@ namespace RimExodusWaves
 
                     if (wantWaves) drawn += CollectWaves(renderer, section, matrix, shoreVersion, glowing);
 
-                    if (!wantExtras) continue;
-
                     for (var i = 0; i < SubmeshLayerTypes.Count; i++)
                     {
                         var type = SubmeshLayerTypes[i];
+                        if (!IsLayerEnabled(type)) continue;
                         var layer = section.GetLayer(type) as SectionLayer;
                         if (layer == null || !layer.Visible) continue;
 
@@ -284,7 +289,7 @@ namespace RimExodusWaves
                         if (CollectLayer(renderer, section, layer, drawMatrix)) drawn++;
                     }
 
-                    if (collector != null)
+                    if (collector != null && wantShadows)
                     {
                         for (var i = 0; i < CaptureLayerTypes.Count; i++)
                         {
@@ -316,6 +321,16 @@ namespace RimExodusWaves
 
             neighborDraws += drawn;
             LogStats(neighbour, drawn);
+        }
+
+        private static bool IsLayerEnabled(Type type)
+        {
+            var settings = WavesCompatMod.Settings;
+            if (settings == null) return true;
+            if (type == SnowLayerType) return settings.drawNeighborSnow;
+            if (RiversLayerType != null && type == RiversLayerType) return settings.drawNeighborRivers;
+            if (EavesLayerType != null && type == EavesLayerType) return settings.drawNeighborEaves;
+            return true;
         }
 
         // ------------------------------------------------------------------ Waves
@@ -565,7 +580,8 @@ namespace RimExodusWaves
             // 用 Warning 落盘（Waylith 的 Player.log 不落 Log.Message），排查期专用。
             Log.Warning("[RimExodus.Compat] neighbour " + neighbour.uniqueID + " layers drawn=" + drawn
                 + " total=" + neighborDraws + " frame=" + Time.frameCount
-                + " hostSnow=" + (Find.CurrentMap == null ? -1f : Find.CurrentMap.snowGrid.TotalDepth)
+                + " hostMaxDepth=" + (Find.CurrentMap == null ? -1f : MaxDepth(Find.CurrentMap))
+                + " neighbourMaxDepth=" + MaxDepth(neighbour)
                 + " neighbourSnow=" + neighbour.snowGrid.TotalDepth);
         }
     }

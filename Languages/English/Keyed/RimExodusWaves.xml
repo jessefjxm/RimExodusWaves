@@ -1,11 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LanguageData>
-  <RimExodusWaves_DrawNeighborWaves>Draw waves on neighbouring maps (boundless sea)</RimExodusWaves_DrawNeighborWaves>
-  <RimExodusWaves_DrawNeighborWavesTip>Draws the Waves surf of neighbouring maps too: waves no longer stop at the map border, and the sea runs on across the seam.</RimExodusWaves_DrawNeighborWavesTip>
-  <RimExodusWaves_DrawNeighborLayers>Draw other neighbours' visual layers (rivers / snow / eaves)</RimExodusWaves_DrawNeighborLayers>
-  <RimExodusWaves_DrawNeighborLayersTip>Also draws SectionLayers of neighbouring maps (Living Waters rivers, vanilla snow, Weather Reimagined eaves) when those mods are installed.</RimExodusWaves_DrawNeighborLayersTip>
-  <RimExodusWaves_ShoreBeyond>Shore beyond the map (answered by neighbours)</RimExodusWaves_ShoreBeyond>
-  <RimExodusWaves_ShoreBeyondTip>Through WavesApi.AddShoreBeyondMap: every cell outside the map asks the neighbouring map for its real shore distance, strength and cover (dormant neighbours answer too).</RimExodusWaves_ShoreBeyondTip>
+  <RimExodusWaves_GroupRender>Neighbour rendering (each layer can be toggled for A/B)</RimExodusWaves_GroupRender>
+  <RimExodusWaves_DrawNeighborWaves>Neighbour waves (Waves)</RimExodusWaves_DrawNeighborWaves>
+  <RimExodusWaves_DrawNeighborWavesTip>Draws the Waves surf of neighbouring maps too, so waves no longer stop at the map border.</RimExodusWaves_DrawNeighborWavesTip>
+  <RimExodusWaves_DrawNeighborRivers>Neighbour rivers (Living Waters)</RimExodusWaves_DrawNeighborRivers>
+  <RimExodusWaves_DrawNeighborRiversTip>Draws Living Waters river and lake surfaces on neighbouring maps (requires Living Waters).</RimExodusWaves_DrawNeighborRiversTip>
+  <RimExodusWaves_DrawNeighborSnow>Neighbour snow (vanilla layer)</RimExodusWaves_DrawNeighborSnow>
+  <RimExodusWaves_DrawNeighborSnowTip>Adds the vanilla snow layer of neighbouring maps to the composite; if a neighbour has no snow data, the host's snow depth is mirrored temporarily (no save data is changed).</RimExodusWaves_DrawNeighborSnowTip>
+  <RimExodusWaves_DrawNeighborEaves>Neighbour snow eaves (Weather Reimagined)</RimExodusWaves_DrawNeighborEaves>
+  <RimExodusWaves_DrawNeighborEavesTip>Draws SnowOnTrees.TraufenSchicht on neighbouring maps (requires Weather Reimagined).</RimExodusWaves_DrawNeighborEavesTip>
+  <RimExodusWaves_DrawNeighborShadows>Neighbour shadows (Weather Reimagined)</RimExodusWaves_DrawNeighborShadows>
+  <RimExodusWaves_DrawNeighborShadowsTip>Captures SchattenSchicht / LiveSchatten drawing through MapDrawCapture and replays it on neighbouring maps (requires Weather Reimagined).</RimExodusWaves_DrawNeighborShadowsTip>
+  <RimExodusWaves_ShoreBeyond>Shore beyond the map (Waves)</RimExodusWaves_ShoreBeyond>
+  <RimExodusWaves_ShoreBeyondTip>Through WavesApi.AddShoreBeyondMap: every cell outside the map asks the neighbouring map for its real shore data (dormant neighbours answer too).</RimExodusWaves_ShoreBeyondTip>
+  <RimExodusWaves_GroupTick>Throttled-map tick whitelist</RimExodusWaves_GroupTick>
+  <RimExodusWaves_WhitelistWeather>Full-speed weather / temperature / wind</RimExodusWaves_WhitelistWeather>
+  <RimExodusWaves_WhitelistWeatherTip>On ticks skipped by the throttle, run WeatherManagerTick, WeatherDeciderTick, wind and temperature: snowfall, thaw and weather on neighbouring maps no longer run N times slower.</RimExodusWaves_WhitelistWeatherTip>
+  <RimExodusWaves_WhitelistWater>Full-speed water freezing</RimExodusWaves_WhitelistWater>
+  <RimExodusWaves_WhitelistWaterTip>On ticks skipped by the throttle, tick water-freezing components (Weather Reimagined's Vereisung): lakes and seas on neighbouring maps freeze at the normal rate.</RimExodusWaves_WhitelistWaterTip>
   <RimExodusWaves_DebugLog>Debug log (one line every 300 frames)</RimExodusWaves_DebugLog>
-  <RimExodusWaves_DebugLogTip>Writes the number of layers collected per neighbouring map to Player.log, for troubleshooting.</RimExodusWaves_DebugLogTip>
+  <RimExodusWaves_DebugLogTip>Writes neighbour collection and tick-whitelist statistics to Player.log for troubleshooting.</RimExodusWaves_DebugLogTip>
 </LanguageData>

@@ -14,15 +14,11 @@ namespace RimExodusWaves
     ///   （Waves 浪面、Living Waters 河流、原版积雪、Weather Reimagined 的雪/阴影……）都不在白名单里，
     ///   于是只画当前地图，地图边界处一刀切。
     ///
-    /// 本包做三件事（全部在本包内，不改任何上游 mod 的文件）：
-    ///   ① 在这些视觉模组的 SectionLayer 里按类型名挑出“标准子网格层”，补收进邻图合成
-    ///      （带邻图平移矩阵），让它们跟着邻图地形一起出现在界外；
-    ///   ② 通过 Waves 官方 API WavesApi.AddShoreBeyondMap 告诉 Waves“图外那片海也是海”，
-    ///      让岸线/强度/浪行距离在边界外取得邻图的真实值（休眠邻图也回答）；
-    ///   ③ 各层跟随上游自己的重建节奏（Waves 用 fieldVersion，其余用 Dirty），每帧限量重建。
+    /// 另外（2026-12）处理“降频地图”：RimExodus 把可见邻图降到 N% tick 后，天气/积雪/结冰这些需要
+    /// 持续模拟的东西会慢 N 倍。本包给它们开一条 **tick 白名单**：被降频跳过的 tick 里，只补跑
+    /// 天气、温度、风、以及水面结冰组件（见 TickWhitelist）。
     ///
-    /// 天气类 SkyOverlay（下雨/下雪/雾）由 CameraDriver 只给当前地图画（Find.CurrentMap.weatherManager），
-    /// 属于引擎层，本包不处理；这一条写进 README/工坊说明。
+    /// 每个功能一个开关，便于逐项 A/B（判断某个效果是兼容层还是原版行为）。
     /// </summary>
     public class WavesCompatMod : Mod
     {
@@ -37,9 +33,14 @@ namespace RimExodusWaves
             Settings = GetSettings<WavesCompatSettings>();
             new Harmony(HarmonyId).PatchAll(System.Reflection.Assembly.GetExecutingAssembly());
             RegisterShoreBeyond();
-            Log.Message("[RimExodus.Compat] loaded. drawNeighborWaves=" + Settings.drawNeighborWaves
-                + " drawNeighborLayers=" + Settings.drawNeighborLayers
-                + " shoreBeyond=" + Settings.shoreBeyond
+            Log.Message("[RimExodus.Compat] loaded. waves=" + Settings.drawNeighborWaves
+                + " rivers=" + Settings.drawNeighborRivers
+                + " snow=" + Settings.drawNeighborSnow
+                + " eaves=" + Settings.drawNeighborEaves
+                + " shadows=" + Settings.drawNeighborShadows
+                + " shore=" + Settings.shoreBeyond
+                + " tickWeather=" + Settings.whitelistWeather
+                + " tickWater=" + Settings.whitelistWater
                 + " wavesApi=" + SafeApiVersion());
         }
 
@@ -49,12 +50,29 @@ namespace RimExodusWaves
         {
             var listing = new Listing_Standard();
             listing.Begin(inRect);
+
+            listing.Label("RimExodusWaves_GroupRender".Translate());
             listing.CheckboxLabeled("RimExodusWaves_DrawNeighborWaves".Translate(), ref Settings.drawNeighborWaves,
                 "RimExodusWaves_DrawNeighborWavesTip".Translate());
-            listing.CheckboxLabeled("RimExodusWaves_DrawNeighborLayers".Translate(), ref Settings.drawNeighborLayers,
-                "RimExodusWaves_DrawNeighborLayersTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_DrawNeighborRivers".Translate(), ref Settings.drawNeighborRivers,
+                "RimExodusWaves_DrawNeighborRiversTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_DrawNeighborSnow".Translate(), ref Settings.drawNeighborSnow,
+                "RimExodusWaves_DrawNeighborSnowTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_DrawNeighborEaves".Translate(), ref Settings.drawNeighborEaves,
+                "RimExodusWaves_DrawNeighborEavesTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_DrawNeighborShadows".Translate(), ref Settings.drawNeighborShadows,
+                "RimExodusWaves_DrawNeighborShadowsTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_ShoreBeyond".Translate(), ref Settings.shoreBeyond,
                 "RimExodusWaves_ShoreBeyondTip".Translate());
+
+            listing.GapLine();
+            listing.Label("RimExodusWaves_GroupTick".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_WhitelistWeather".Translate(), ref Settings.whitelistWeather,
+                "RimExodusWaves_WhitelistWeatherTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_WhitelistWater".Translate(), ref Settings.whitelistWater,
+                "RimExodusWaves_WhitelistWaterTip".Translate());
+
+            listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
                 "RimExodusWaves_DebugLogTip".Translate());
             listing.End();
@@ -96,16 +114,30 @@ namespace RimExodusWaves
 
     public class WavesCompatSettings : ModSettings
     {
+        // 邻图渲染（每个模组一层，分开开关便于 A/B）
         public bool drawNeighborWaves = true;
-        public bool drawNeighborLayers = true;
+        public bool drawNeighborRivers = true;
+        public bool drawNeighborSnow = true;
+        public bool drawNeighborEaves = true;
+        public bool drawNeighborShadows = true;
         public bool shoreBeyond = true;
+
+        // 降频地图的 tick 白名单
+        public bool whitelistWeather = true;
+        public bool whitelistWater = true;
+
         public bool debugLog = false;
 
         public override void ExposeData()
         {
             Scribe_Values.Look(ref drawNeighborWaves, "drawNeighborWaves", true);
-            Scribe_Values.Look(ref drawNeighborLayers, "drawNeighborLayers", true);
+            Scribe_Values.Look(ref drawNeighborRivers, "drawNeighborRivers", true);
+            Scribe_Values.Look(ref drawNeighborSnow, "drawNeighborSnow", true);
+            Scribe_Values.Look(ref drawNeighborEaves, "drawNeighborEaves", true);
+            Scribe_Values.Look(ref drawNeighborShadows, "drawNeighborShadows", true);
             Scribe_Values.Look(ref shoreBeyond, "shoreBeyond", true);
+            Scribe_Values.Look(ref whitelistWeather, "whitelistWeather", true);
+            Scribe_Values.Look(ref whitelistWater, "whitelistWater", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             base.ExposeData();
         }

@@ -73,8 +73,8 @@ namespace RimExodusWaves
             new ConditionalWeakTable<SectionLayer, SnowState>();
 
         private const int SnowRefreshFrames = 120;   // 每个 section 最多每 120 帧重建一次
-        private static int snowBudgetFrame = -1;
         private static int snowBudget;
+        private static readonly Dictionary<int, bool> loggedSnowNeighbours = new Dictionary<int, bool>();
 
         // ---- 通用 ----
         private static int frame = -1;
@@ -82,6 +82,10 @@ namespace RimExodusWaves
         private static bool errorLogged;
         private static int lastLogFrame = -100000;
         private static int neighborDraws;
+        private static bool loggedCollect;
+        private static bool loggedSnow;
+        private static bool loggedSkipNoHostSnow;
+        private static bool loggedStaleSnow;
 
         internal static bool Available => SectionsRef != null && CollectLayerMethod != null;
 
@@ -139,6 +143,13 @@ namespace RimExodusWaves
                     FrameworkEnabledProperty = AccessTools.Property(FrameworkType, "Enabled");
             }
             catch { }
+
+            try
+            {
+                // 试验：确保邻图雪层排在地形之后（renderQueue 排序在同一 drawCommands 列表里）。
+                if (MatBases.Snow != null && MatBases.Snow.renderQueue < 3200) MatBases.Snow.renderQueue = 3200;
+            }
+            catch (Exception error) { Log.Warning("[RimExodus.Compat] could not raise snow renderQueue: " + error.Message); }
 
             AddSubmesh(typeof(SectionLayer_Snow), "Verse.SectionLayer_Snow");
             AddSubmesh(null, "RimWorldRivers.SectionLayer_Rivers");
@@ -225,6 +236,10 @@ namespace RimExodusWaves
             var captureEnabled = CaptureLayerTypes.Count > 0 && CollectFrameworkCommandMethod != null && FrameworkEnabled;
             Action<MapDrawCommand> collector = captureEnabled ? GetCollector(renderer) : null;
 
+            // 每张邻图每帧给 6 个 section 的雪层重建预算（跨邻图公平，避免第一张邻图吃光）。
+            snowBudget = 6;
+            var snowRefreshed = 0;
+            var snowCollected = 0;
             var drawn = 0;
             for (var sx = 0; sx < sections.GetLength(0); sx++)
             {
@@ -244,10 +259,29 @@ namespace RimExodusWaves
                         var layer = section.GetLayer(type) as SectionLayer;
                         if (layer == null || !layer.Visible) continue;
 
-                        if (type == SnowLayerType) RefreshSnow(host, neighbour, section, layer, offsetInt);
+                        if (type == SnowLayerType)
+                        {
+                            if (RefreshSnow(host, neighbour, section, layer, offsetInt)) snowRefreshed++;
+                            if (HasVisibleSubmesh(layer)) snowCollected++;
+                        }
                         else if (layer.Dirty && TakeRebuild()) layer.Regenerate();
 
-                        if (CollectLayer(renderer, section, layer, matrix)) drawn++;
+                        // 雪层走 DrawLayer 捕获（与 WR 阴影同一条路）：CollectLayer 的 renderQueue 排序
+                        // 会把雪排在邻图地形之前/同层，实际被地形盖住；DrawLayer 捕获走 framework 命令，
+                        // 顺序和材质都由主 mod 的提交路径处理。
+                        // 雪层和地形同高度：framework 后端的深度测试会导致“同深度后画的被丢弃”，
+                        // 所以给雪层整体抬高 1 cm（视觉上看不出来），让它真正盖在地形上。
+                        var drawMatrix = type == SnowLayerType
+                            ? matrix * Matrix4x4.Translate(new Vector3(0f, 0.01f, 0f))
+                            : matrix;
+
+                        if (type == SnowLayerType && collector != null)
+                        {
+                            if (EmitCapture(layer, drawMatrix, collector)) drawn++;
+                            continue;
+                        }
+
+                        if (CollectLayer(renderer, section, layer, drawMatrix)) drawn++;
                     }
 
                     if (collector != null)
@@ -260,6 +294,24 @@ namespace RimExodusWaves
                         }
                     }
                 }
+            }
+
+            if (!loggedSnowNeighbours.ContainsKey(neighbour.uniqueID))
+            {
+                loggedSnowNeighbours[neighbour.uniqueID] = true;
+                Log.Warning("[RimExodus.Compat] snow pass: neighbour=" + neighbour.uniqueID
+                    + " hostSnow=" + (host == null ? -1f : host.snowGrid.TotalDepth)
+                    + " neighbourSnow=" + neighbour.snowGrid.TotalDepth
+                    + " refreshed=" + snowRefreshed + " snowSubMeshes=" + snowCollected);
+            }
+
+            if (!loggedCollect)
+            {
+                loggedCollect = true;
+                Log.Warning("[RimExodus.Compat] collector active: neighbour=" + neighbour.uniqueID
+                    + " hostSnow=" + (host == null ? -1f : host.snowGrid.TotalDepth)
+                    + " neighbourSnow=" + neighbour.snowGrid.TotalDepth
+                    + " drawn=" + drawn);
             }
 
             neighborDraws += drawn;
@@ -294,26 +346,28 @@ namespace RimExodusWaves
         /// 邻图不被天气 tick，snowGrid 恒为 0；把宿主图对应格的雪深临时写进邻图 snowGrid（按 offset 对齐），
         /// 重建这个 section 的雪层子网格，再原样还原——不动存档、不改邻图的实际数据。
         /// </summary>
-        private static void RefreshSnow(Map host, Map neighbour, Section section, SectionLayer snowLayer, IntVec3 offset)
+        private static bool RefreshSnow(Map host, Map neighbour, Section section, SectionLayer snowLayer, IntVec3 offset)
         {
-            if (SnowDepthRef == null || host == null || host == neighbour || host.Disposed) return;
-            if (host.snowGrid.TotalDepth < 0.02f) return;
-            if (neighbour.snowGrid.TotalDepth > 0.5f) return;   // 邻图自己有真实雪，尊重它
+            if (SnowDepthRef == null || host == null || host == neighbour || host.Disposed) return false;
 
             var state = SnowStates.GetValue(snowLayer, _ => new SnowState());
-            if (Time.frameCount - state.LastFrame < SnowRefreshFrames) return;
+            if (Time.frameCount - state.LastFrame < SnowRefreshFrames) return false;
 
-            if (snowBudgetFrame != Time.frameCount)
+            // 注意：SnowGrid.TotalDepth 是“自加载以来累计的增量”，读档后并不可靠（ExposeData 不重算它）。
+            // 判定“宿主有没有雪”必须直接扫 depthGrid；每秒最多扫一次整张图（250x250 = 62500 次 float 读）。
+            var hostMaxDepth = MaxDepth(host);
+            if (hostMaxDepth < 0.02f)
             {
-                snowBudgetFrame = Time.frameCount;
-                snowBudget = 8;
+                if (!loggedSkipNoHostSnow) { loggedSkipNoHostSnow = true; Log.Warning("[RimExodus.Compat] snow mirror skipped: host max depth=" + hostMaxDepth); }
+                return false;
             }
-            if (snowBudget <= 0) return;
+
+            if (snowBudget <= 0) return false;
             snowBudget--;
 
             ref var hostGrid = ref SnowDepthRef(host.snowGrid);
             ref var nbGrid = ref SnowDepthRef(neighbour.snowGrid);
-            if (!hostGrid.IsCreated || !nbGrid.IsCreated) return;
+            if (!hostGrid.IsCreated || !nbGrid.IsCreated) return false;
 
             state.LastFrame = Time.frameCount;
 
@@ -344,11 +398,67 @@ namespace RimExodusWaves
             {
                 snowLayer.Regenerate();
                 snowLayer.RefreshSubMeshBounds();
+                if (!loggedSnow)
+                {
+                    loggedSnow = true;
+                    var sm = snowLayer.subMeshes.Count > 0 ? snowLayer.subMeshes[0] : null;
+                    var terrainQueue = -1;
+                    var terrainLayer = section.GetLayer(typeof(SectionLayer_Terrain)) as SectionLayer;
+                    if (terrainLayer != null && terrainLayer.subMeshes.Count > 0 && terrainLayer.subMeshes[0].material != null)
+                        terrainQueue = terrainLayer.subMeshes[0].material.renderQueue;
+                    Log.Warning("[RimExodus.Compat] snow mirror active: cells=" + savedCells.Count
+                        + " hostMaxDepth=" + maxDepthValue + " neighbour=" + neighbour.uniqueID
+                        + " subMeshes=" + snowLayer.subMeshes.Count
+                        + " visible=" + HasVisibleSubmesh(snowLayer)
+                        + " snowQueue=" + (MatBases.Snow == null ? -1 : MatBases.Snow.renderQueue)
+                        + " terrainQueue=" + terrainQueue
+                        + " verts=" + (sm == null ? -1 : sm.mesh.vertexCount)
+                        + " final=" + (sm != null && sm.finalized) + " disabled=" + (sm != null && sm.disabled));
+                }
             }
             finally
             {
                 for (var i = 0; i < savedCells.Count; i++) nbGrid[savedCells[i]] = savedValues[i];
             }
+            return true;
+        }
+
+        private static int maxDepthFrame = -1;
+        private static Map maxDepthMap;
+        private static float maxDepthValue;
+
+        /// <summary>宿主图 depthGrid 的最大雪深（缓存 60 帧）。TotalDepth 读档后不可靠，不能用来判“有没有雪”。</summary>
+        private static float MaxDepth(Map map)
+        {
+            if (map == null || SnowDepthRef == null) return 0f;
+            if (map != maxDepthMap || Time.frameCount - maxDepthFrame > 60)
+            {
+                maxDepthMap = map;
+                maxDepthFrame = Time.frameCount;
+                ref var grid = ref SnowDepthRef(map.snowGrid);
+                var max = 0f;
+                if (grid.IsCreated)
+                {
+                    var n = grid.Length;
+                    for (var i = 0; i < n; i++)
+                    {
+                        var v = grid[i];
+                        if (v > max) max = v;
+                    }
+                }
+                maxDepthValue = max;
+            }
+            return maxDepthValue;
+        }
+
+        private static bool HasVisibleSubmesh(SectionLayer layer)
+        {
+            for (var i = 0; i < layer.subMeshes.Count; i++)
+            {
+                var subMesh = layer.subMeshes[i];
+                if (subMesh != null && subMesh.finalized && !subMesh.disabled) return true;
+            }
+            return false;
         }
 
         // ------------------------------------------------------------------ 捕获绘制
@@ -452,8 +562,11 @@ namespace RimExodusWaves
             if (WavesCompatMod.Settings == null || !WavesCompatMod.Settings.debugLog) return;
             if (Time.frameCount - lastLogFrame < 300) return;
             lastLogFrame = Time.frameCount;
-            Log.Message("[RimExodus.Compat] neighbour " + neighbour.uniqueID + " layers drawn=" + drawn
-                + " total=" + neighborDraws + " frame=" + Time.frameCount);
+            // 用 Warning 落盘（Waylith 的 Player.log 不落 Log.Message），排查期专用。
+            Log.Warning("[RimExodus.Compat] neighbour " + neighbour.uniqueID + " layers drawn=" + drawn
+                + " total=" + neighborDraws + " frame=" + Time.frameCount
+                + " hostSnow=" + (Find.CurrentMap == null ? -1f : Find.CurrentMap.snowGrid.TotalDepth)
+                + " neighbourSnow=" + neighbour.snowGrid.TotalDepth);
         }
     }
 

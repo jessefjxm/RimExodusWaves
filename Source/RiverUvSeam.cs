@@ -128,6 +128,9 @@ namespace RimExodusWaves
 
         private static void CollectLambdas(Type type, List<MethodBase> result)
         {
+            // 委托类型（UvAt）的 Invoke 方法签名相同但不是 lambda，Harmony 打不上（会 Stack underflow）。
+            if (typeof(Delegate).IsAssignableFrom(type)) return;
+
             var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
                                           BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
             for (var i = 0; i < methods.Length; i++)

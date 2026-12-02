@@ -77,6 +77,19 @@ Waves 只在当前地图内建距离场；图外默认"远离海的干燥陆地"
 2. 没覆盖到时，读地图自己的 `NeighborLink` 表（`MapParent_SeamlessTile.neighbors` /
    `SeamlessTileManager.neighbors`，都是公开字段），**休眠图也回答**——否则边界会被当成海岸。
 
+## 三·四、波浪接缝白线：世界坐标 UV（2026-12）
+
+用户截图里"海浪里有莫名其妙的白线 / 地图矩形边缘露出来了"，定位到 **Waves 本身**：
+
+- `SectionLayer_Waves` 建网格时，13 个 UV 函数（`BodyUv`、`ShoreUv`、`LaceUv`…）直接用**地图本地坐标**
+  （`BodyUv(x,z) = (x/40, z/40)`）；相邻地图本地原点不同 → 同一世界位置纹理坐标差一个地图偏移 →
+  浪纹/泡沫在接缝处**跳变**，看起来是一条细白线。
+- 材质 `WaveMaterials.*` 是静态单例、滚动偏移按全局时钟更新，所以只有 UV 是每图独立的。
+
+修法：在 `SectionLayer_Waves.Regenerate` 前后设置上下文，把这 13 个 UV 函数的 `x,z` 平移到**世界坐标**
+（本地 + 该图的 `RimExodus.SeamlessMapData.TileOrigin`），接缝两侧采样同一世界坐标 → 纹理连续。
+几何顶点仍是本地坐标，不影响别的层；设置项「波浪 UV 用世界坐标」可关掉做 A/B。
+
 ## 三·五、降频地图的 tick 白名单（2026-12）
 
 RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 倍慢）。天气/积雪/结冰需要持续模拟，
@@ -98,6 +111,7 @@ postfix 仍会执行），当这一 tick 确实被降频跳过时（主 mod 的 
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | 邻图波浪（Waves） | 开 | Waves 浪面补到邻图 |
+| 波浪 UV 用世界坐标 | 开 | 消除接缝处浪纹跳变的白线（Waves 本地 UV → 世界 UV） |
 | 邻图河流（Living Waters） | 开 | 河流 / 湖泊水面层 |
 | 邻图积雪（原版雪层） | 开 | 雪层补收 + 邻图无雪数据时临时镜像宿主雪深 |
 | 邻图雪檐（WR） | 开 | `SnowOnTrees.TraufenSchicht` |

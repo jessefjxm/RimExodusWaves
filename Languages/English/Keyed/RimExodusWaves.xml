@@ -3,6 +3,8 @@
   <RimExodusWaves_GroupRender>Neighbour rendering (each layer can be toggled for A/B)</RimExodusWaves_GroupRender>
   <RimExodusWaves_DrawNeighborWaves>Neighbour waves (Waves)</RimExodusWaves_DrawNeighborWaves>
   <RimExodusWaves_DrawNeighborWavesTip>Draws the Waves surf of neighbouring maps too, so waves no longer stop at the map border.</RimExodusWaves_DrawNeighborWavesTip>
+  <RimExodusWaves_WorldSpaceWaveUv>World-space wave UVs (removes seam lines)</RimExodusWaves_WorldSpaceWaveUv>
+  <RimExodusWaves_WorldSpaceWaveUvTip>Waves builds its wave UVs from each map's local coordinates, so the texture pattern jumps at map borders and shows a thin white line. With this on, UVs are shifted by the map's world origin so neighbouring maps line up.</RimExodusWaves_WorldSpaceWaveUvTip>
   <RimExodusWaves_DrawNeighborRivers>Neighbour rivers (Living Waters)</RimExodusWaves_DrawNeighborRivers>
   <RimExodusWaves_DrawNeighborRiversTip>Draws Living Waters river and lake surfaces on neighbouring maps (requires Living Waters).</RimExodusWaves_DrawNeighborRiversTip>
   <RimExodusWaves_DrawNeighborSnow>Neighbour snow (vanilla layer)</RimExodusWaves_DrawNeighborSnow>

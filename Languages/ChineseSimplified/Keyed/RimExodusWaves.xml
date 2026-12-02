@@ -3,6 +3,8 @@
   <RimExodusWaves_GroupRender>邻图渲染（每层可单独关，便于 A/B）</RimExodusWaves_GroupRender>
   <RimExodusWaves_DrawNeighborWaves>邻图波浪（Waves）</RimExodusWaves_DrawNeighborWaves>
   <RimExodusWaves_DrawNeighborWavesTip>把邻图的 Waves 浪面也画出来：波浪不再在地图边界处中断。</RimExodusWaves_DrawNeighborWavesTip>
+  <RimExodusWaves_WorldSpaceWaveUv>波浪 UV 用世界坐标（消除地图接缝白线）</RimExodusWaves_WorldSpaceWaveUv>
+  <RimExodusWaves_WorldSpaceWaveUvTip>Waves 的浪纹 UV 默认按每张地图的本地坐标算，接缝处纹理跳变会露出细白线；打开后按世界坐标算，相邻地图的浪纹连续。</RimExodusWaves_WorldSpaceWaveUvTip>
   <RimExodusWaves_DrawNeighborRivers>邻图河流（Living Waters）</RimExodusWaves_DrawNeighborRivers>
   <RimExodusWaves_DrawNeighborRiversTip>把 Living Waters 的河流 / 湖泊水面层画到邻图上（装了 LW 才生效）。</RimExodusWaves_DrawNeighborRiversTip>
   <RimExodusWaves_DrawNeighborSnow>邻图积雪（原版雪层）</RimExodusWaves_DrawNeighborSnow>

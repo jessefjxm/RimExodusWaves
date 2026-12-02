@@ -3,7 +3,7 @@
   <name>RimExodus Visual Compat — 邻图视觉兼容</name>
   <author>Lenovo</author>
   <packageId>RimExodus.WavesCompat</packageId>
-  <modVersion>1.6.0</modVersion>
+  <modVersion>1.6.1</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
@@ -52,7 +52,7 @@ Neighbouring maps are not weather-ticked, so their snowGrid is always zero. For 
 
 For Waves it also registers a WavesApi.AddShoreBeyondMap provider, so "what is beyond the map edge" is answered from the neighbouring map's real shore field (live or dormant), instead of the default dry land - that is what removes the fake coastline/foam line along map edges.
 
-Overlap clipping: RimExodus places the maps of a hex world so that they overlap by 30-220 cells. Opaque layers are fine (the last one wins), but the translucent layers this mod adds (waves, rivers, snow) used to be drawn twice inside the overlap and then stopped at the neighbour's map edge, which drew a sharp white/black line across the water. Each neighbour layer is now clipped to the cells the host map (and earlier neighbours) do not already cover, so every world cell is painted once.
+Overlap clipping is DISABLED again in 1.6.1: the 1.6.0 experiment (clipping neighbour layers to the cells the host does not cover) exposed vanilla water and black seam gaps in game, so the draw path was rolled back to 1.5.0 behaviour. The white seam line returns with it; a safer clipping model is being investigated.
 
 Wave/river seam lines: RimWorld: Waves and Living Waters build their wave/river UVs from each map's LOCAL coordinates, so the crest/foam pattern jumps at a map border and draws a thin white line across the sea or river. This mod shifts those UVs by each map's world origin (RimExodus tileOrigin), so neighbouring maps sample the same world-space texture and the water runs on seamlessly. Can be switched off for A/B.
 

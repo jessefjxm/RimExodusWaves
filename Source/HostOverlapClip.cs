@@ -8,6 +8,9 @@ using RimExodus;
 using UnityEngine;
 using Verse;
 
+// 2026-12-03：v1.6.0 的“重叠裁剪”实机导致大面积露原版水/黑缝，已从绘制路径回退。
+// 代码保留、默认不编译；等定位到正确裁剪模型再启用。
+#if RIMEXODUS_WAVES_CLIP
 namespace RimExodusWaves
 {
     /// <summary>
@@ -364,3 +367,4 @@ namespace RimExodusWaves
         }
     }
 }
+#endif

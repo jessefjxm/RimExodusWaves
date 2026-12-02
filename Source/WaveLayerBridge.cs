@@ -240,8 +240,6 @@ namespace RimExodusWaves
             var matrix = Matrix4x4.TRS(offsetVec, Quaternion.identity, Vector3.one);
 
             var host = Find.CurrentMap;
-            HostOverlapClip.BeginFrame(host);
-            var clipRects = HostOverlapClip.RectsFor(offsetInt);
             var shoreVersion = VersionOf(neighbour);
             var glowing = Glowing;
             var captureEnabled = CaptureLayerTypes.Count > 0 && CollectFrameworkCommandMethod != null && FrameworkEnabled;
@@ -260,7 +258,7 @@ namespace RimExodusWaves
                     if (section == null) continue;
                     if (!view.Overlaps(section.Bounds)) continue;
 
-                    if (wantWaves) drawn += CollectWaves(renderer, section, matrix, clipRects, shoreVersion, glowing);
+                    if (wantWaves) drawn += CollectWaves(renderer, section, matrix, shoreVersion, glowing);
 
                     for (var i = 0; i < SubmeshLayerTypes.Count; i++)
                     {
@@ -281,21 +279,9 @@ namespace RimExodusWaves
                         // 顺序和材质都由主 mod 的提交路径处理。
                         // 雪层和地形同高度：framework 后端的深度测试会导致“同深度后画的被丢弃”，
                         // 所以给雪层整体抬高 1 cm（视觉上看不出来），让它真正盖在地形上。
-                        var lift = type == SnowLayerType;
-                        var drawMatrix = lift
+                        var drawMatrix = type == SnowLayerType
                             ? matrix * Matrix4x4.Translate(new Vector3(0f, 0.01f, 0f))
                             : matrix;
-
-                        // 与宿主/先画的邻图重叠的 section：按 quad 裁剪，避免半透明层叠画（接缝线的主因）。
-                        if (HostOverlapClip.SectionFullyInside(section.Bounds, clipRects))
-                        {
-                            continue;
-                        }
-                        if (HostOverlapClip.SectionOverlaps(section.Bounds, clipRects))
-                        {
-                            if (HostOverlapClip.DrawLayer(renderer, section, layer, matrix, clipRects, lift)) drawn++;
-                            continue;
-                        }
 
                         if (type == SnowLayerType && collector != null)
                         {
@@ -317,9 +303,6 @@ namespace RimExodusWaves
                     }
                 }
             }
-
-            if (drawn > 0)
-                HostOverlapClip.AddDrawnNeighbour(HostOverlapClip.WorldRect(neighbour, offsetInt));
 
             if (!loggedSnowNeighbours.ContainsKey(neighbour.uniqueID))
             {
@@ -370,7 +353,7 @@ namespace RimExodusWaves
 
         // ------------------------------------------------------------------ Waves
         private static int CollectWaves(SeamlessTileRenderer renderer, Section section, Matrix4x4 matrix,
-            List<Rect> clipRects, int shoreVersion, bool glowing)
+            int shoreVersion, bool glowing)
         {
             var layer = section.GetLayer(WavesLayerType) as SectionLayer_Waves;
             if (layer == null || !layer.Visible) return 0;
@@ -388,9 +371,6 @@ namespace RimExodusWaves
                     if (glow[i] != null) glow[i].disabled = !glowing;
             }
 
-            if (HostOverlapClip.SectionFullyInside(section.Bounds, clipRects)) return 0;
-            if (HostOverlapClip.SectionOverlaps(section.Bounds, clipRects))
-                return HostOverlapClip.DrawLayer(renderer, section, layer, matrix, clipRects, false) ? 1 : 0;
             return CollectLayer(renderer, section, layer, matrix) ? 1 : 0;
         }
 

@@ -1,0 +1,369 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using RimExodus;
+using RimWorldWaves;
+using UnityEngine;
+using Verse;
+
+namespace RimExodusWaves
+{
+    /// <summary>
+    /// 浪面重叠裁剪（v1.7.0）。
+    ///
+    /// 与 v1.6.0 的区别：不再把“整张地图矩形”当作已覆盖，而是**逐格**检查更高优先级的浪面
+    /// （宿主 + 本帧已画过的邻图）在该世界格是否真的画了浪（alpha &gt; 3/255，见 <see cref="WaveCoverage"/>）。
+    /// 只有真的会被重复画的 quad 才丢，因此不会出现“把唯一一层浪也裁掉 → 露原版水 / 黑缝”。
+    ///
+    /// 每个 quad（每 6 个索引）按最小角的格子判定；地图矩形和网格都是整数，quad 与格子一一对应。
+    /// 裁剪后的网格走主 mod 的 TerrainDrawCommand；网格按 (submesh, 覆盖掩码) 缓存，掩码不变就不重建。
+    /// </summary>
+    internal static class WaveClip
+    {
+        private sealed class DrawnNeighbour
+        {
+            public Map Map;
+            public IntVec3 Offset;
+        }
+
+        private sealed class CachedMesh
+        {
+            public Mesh Mesh;
+            public int SubSignature;
+            public int MaskHash;
+        }
+
+        private static readonly List<DrawnNeighbour> Earlier = new List<DrawnNeighbour>();
+        private static readonly Dictionary<long, CachedMesh> Cache = new Dictionary<long, CachedMesh>();
+        private static readonly bool[] Mask = new bool[Section.Size * Section.Size];
+        private static bool loggedProbe;
+        private static int frame = -1;
+        private static Map host;
+        private static int droppedQuads;
+        private static int drawnSections;
+        private static bool logged;
+
+        internal static bool Enabled
+        {
+            get
+            {
+                var settings = WavesCompatMod.Settings;
+                return settings == null || settings.clipWaveOverlap;
+            }
+        }
+
+        internal static void BeginFrame(Map currentMap)
+        {
+            if (frame == Time.frameCount) return;
+            frame = Time.frameCount;
+            host = currentMap;
+            Earlier.Clear();
+            droppedQuads = 0;
+            drawnSections = 0;
+        }
+
+        /// <summary>返回 true 表示这一层已经处理（画了或按覆盖跳过），false 让调用方走普通 CollectLayer。</summary>
+        internal static bool DrawSection(SeamlessTileRenderer renderer, Map neighbour, IntVec3 offset,
+            Section section, SectionLayer layer, Matrix4x4 matrix)
+        {
+            if (!Enabled || host == null || renderer == null || layer == null || !layer.Visible) return false;
+
+            var subs = layer.subMeshes;
+            if (subs == null || subs.Count == 0) return false;
+
+            var hasVisible = false;
+            for (var i = 0; i < subs.Count; i++)
+            {
+                var sub = subs[i];
+                if (sub != null && sub.finalized && !sub.disabled && sub.material != null && sub.tris.Count >= 6)
+                {
+                    hasVisible = true;
+                    break;
+                }
+            }
+            if (!hasVisible) return false;
+
+            // 只要这层浪面确实会被画（哪怕本段没有重叠），后面画的邻图就要以它为准做覆盖判断；
+            // 否则邻图与邻图之间的重叠永远裁不掉（v1.6.0 的另一个漏洞）。
+            MarkDrawn(neighbour, offset);
+
+            // 逐格算覆盖掩码。
+            var rect = section.CellRect;
+            var coveredCount = 0;
+            for (var z = rect.minZ; z <= rect.maxZ; z++)
+            {
+                for (var x = rect.minX; x <= rect.maxX; x++)
+                {
+                    var world = new IntVec3(x + offset.x, 0, z + offset.z);
+                    var covered = WaveCoverage.Covered(host, world);
+                    if (!covered)
+                    {
+                        for (var i = 0; i < Earlier.Count; i++)
+                        {
+                            var prev = Earlier[i];
+                            if (prev.Map == neighbour && prev.Offset == offset) continue;   // 自己不能当自己的遮罩
+                            if (WorldIn(prev.Map, world) && WaveCoverage.Covered(prev.Map, world - prev.Offset))
+                            {
+                                covered = true;
+                                break;
+                            }
+                        }
+                    }
+                    var index = (z - rect.minZ) * Section.Size + (x - rect.minX);
+                    Mask[index] = covered;
+                    if (covered) coveredCount++;
+                }
+            }
+
+            var cells = (rect.maxX - rect.minX + 1) * (rect.maxZ - rect.minZ + 1);
+            if (coveredCount == 0) return false;            // 没有任何重叠：交给普通路径
+            if (coveredCount >= cells) return true;         // 整段都被覆盖：不用画
+
+            var maskHash = MaskHash(rect);
+            for (var i = 0; i < subs.Count; i++)
+            {
+                var sub = subs[i];
+                if (sub == null || !sub.finalized || sub.disabled || sub.material == null) continue;
+                if (sub.verts == null || sub.tris == null || sub.tris.Count < 6) continue;
+
+                var key = ((long)RuntimeHelpers.GetHashCode(sub) << 32) ^ (uint)maskHash;
+                var subSig = SubSignature(sub);
+                Mesh mesh;
+                if (Cache.TryGetValue(key, out var cached) && cached.Mesh != null && cached.SubSignature == subSig)
+                {
+                    mesh = cached.Mesh;
+                }
+                else
+                {
+                    mesh = BuildClippedMesh(sub, rect);
+                    if (mesh == null) { Cache.Remove(key); continue; }
+                    if (cached != null) DestroyMesh(cached.Mesh);
+                    if (Cache.Count > 3000) { ClearCache(); Cache.Clear(); }
+                    Cache[key] = new CachedMesh { Mesh = mesh, SubSignature = subSig, MaskHash = maskHash };
+                }
+                Submit(renderer, mesh, sub.material, matrix, sub.renderLayer);
+                drawnSections++;
+            }
+
+            if (!logged)
+            {
+                logged = true;
+                Log.Message("[RimExodus.Compat] wave clip active: first section covered=" + coveredCount + "/" + cells);
+            }
+            return true;
+        }
+
+        private static bool WorldIn(Map map, IntVec3 world)
+        {
+            return world.x >= 0 && world.z >= 0 && world.x < map.Size.x && world.z < map.Size.z;
+        }
+
+        private static void MarkDrawn(Map map, IntVec3 offset)
+        {
+            for (var i = 0; i < Earlier.Count; i++)
+            {
+                if (Earlier[i].Map == map && Earlier[i].Offset == offset) return;
+            }
+            Earlier.Add(new DrawnNeighbour { Map = map, Offset = offset });
+        }
+
+        private static int MaskHash(CellRect rect)
+        {
+            unchecked
+            {
+                var h = 17;
+                for (var i = 0; i < Section.Size * Section.Size; i++)
+                {
+                    h = h * 31 + (Mask[i] ? 1 : 0);
+                }
+                h = h * 31 + rect.minX;
+                h = h * 31 + rect.minZ;
+                return h;
+            }
+        }
+
+        private static int SubSignature(LayerSubMesh sub)
+        {
+            unchecked
+            {
+                var h = 17;
+                h = h * 31 + sub.verts.Count;
+                h = h * 31 + sub.tris.Count;
+                if (sub.verts.Count > 0)
+                {
+                    var a = sub.verts[0];
+                    var b = sub.verts[sub.verts.Count - 1];
+                    h = h * 31 + a.x.GetHashCode() + a.z.GetHashCode();
+                    h = h * 31 + b.x.GetHashCode() + b.z.GetHashCode();
+                }
+                return h;
+            }
+        }
+
+        private static Mesh BuildClippedMesh(LayerSubMesh sub, CellRect rect)
+        {
+            var verts = sub.verts;
+            var uvs = sub.uvs;
+            var colors = sub.colors;
+            var tris = sub.tris;
+            var hasUv = uvs != null && uvs.Count == verts.Count;
+            var hasColor = colors != null && colors.Count == verts.Count;
+
+            var outVerts = new List<Vector3>(verts.Count / 2 + 4);
+            var outUvs = hasUv ? new List<Vector3>(verts.Count / 2 + 4) : null;
+            var outColors = hasColor ? new List<Color32>(verts.Count / 2 + 4) : null;
+            var outTris = new List<int>(tris.Count / 2 + 4);
+
+            for (var t = 0; t + 5 < tris.Count; t += 6)
+            {
+                var indices = new int[6];
+                indices[0] = tris[t]; indices[1] = tris[t + 1]; indices[2] = tris[t + 2];
+                indices[3] = tris[t + 3]; indices[4] = tris[t + 4]; indices[5] = tris[t + 5];
+                if (!ValidIndices(indices, verts.Count)) continue;
+
+                var corners = new int[4];
+                var n = 0;
+                for (var i = 0; i < 6; i++) AddUnique(corners, ref n, indices[i]);
+                if (n != 4) continue;
+
+                var minX = float.MaxValue;
+                var minZ = float.MaxValue;
+                for (var i = 0; i < 4; i++)
+                {
+                    var p = verts[corners[i]];
+                    if (p.x < minX) minX = p.x;
+                    if (p.z < minZ) minZ = p.z;
+                }
+                var cx = (int)minX - rect.minX;
+                var cz = (int)minZ - rect.minZ;
+                if (cx < 0 || cz < 0 || cx >= Section.Size || cz >= Section.Size) continue;
+                if (Mask[cz * Section.Size + cx]) { droppedQuads++; continue; }
+
+                var baseIndex = outVerts.Count;
+                for (var i = 0; i < 4; i++)
+                {
+                    outVerts.Add(verts[corners[i]]);
+                    if (hasUv) outUvs.Add(uvs[corners[i]]);
+                    if (hasColor) outColors.Add(colors[corners[i]]);
+                }
+                outTris.Add(baseIndex); outTris.Add(baseIndex + 1); outTris.Add(baseIndex + 2);
+                outTris.Add(baseIndex); outTris.Add(baseIndex + 2); outTris.Add(baseIndex + 3);
+            }
+
+            if (outTris.Count == 0) return null;
+            var mesh = new Mesh();
+            mesh.name = "RimExodusWaves.WaveClip";
+            mesh.hideFlags = HideFlags.HideAndDontSave;
+            if (outVerts.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.SetVertices(outVerts);
+            if (hasUv) mesh.SetUVs(0, outUvs);
+            if (hasColor) mesh.SetColors(outColors);
+            mesh.SetTriangles(outTris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static bool ValidIndices(int[] indices, int count)
+        {
+            for (var i = 0; i < indices.Length; i++)
+            {
+                if (indices[i] < 0 || indices[i] >= count) return false;
+            }
+            return true;
+        }
+
+        private static void AddUnique(int[] arr, ref int n, int value)
+        {
+            for (var i = 0; i < n; i++) if (arr[i] == value) return;
+            if (n < arr.Length) arr[n++] = value;
+        }
+
+        private static void DestroyMesh(Mesh mesh)
+        {
+            if (mesh != null) UnityEngine.Object.Destroy(mesh);
+        }
+
+        private static void ClearCache()
+        {
+            foreach (var pair in Cache) DestroyMesh(pair.Value.Mesh);
+            Cache.Clear();
+        }
+
+        // ---- 提交：主 mod 的私有 TerrainDrawCommand ----
+
+        private static Type commandType;
+        private static FieldInfo meshField;
+        private static FieldInfo materialField;
+        private static FieldInfo matrixField;
+        private static FieldInfo renderQueueField;
+        private static FieldInfo renderLayerField;
+        private static FieldInfo sequenceField;
+        private static FieldInfo drawCommandsField;
+        private static FieldInfo nextSequenceField;
+        private static bool initTried;
+        private static bool initFailedLogged;
+
+        private static void Submit(SeamlessTileRenderer renderer, Mesh mesh, Material material, Matrix4x4 matrix, int renderLayer)
+        {
+            if (!EnsureInit()) return;
+            try
+            {
+                var command = Activator.CreateInstance(commandType);
+                meshField.SetValue(command, mesh);
+                materialField.SetValue(command, material);
+                matrixField.SetValue(command, matrix);
+                renderQueueField.SetValue(command, material.renderQueue);
+                renderLayerField.SetValue(command, renderLayer);
+                var list = drawCommandsField.GetValue(renderer) as IList;
+                if (list == null) return;
+                var next = (int)nextSequenceField.GetValue(renderer);
+                sequenceField.SetValue(command, next);
+                nextSequenceField.SetValue(renderer, next + 1);
+                list.Add(command);
+            }
+            catch (Exception error)
+            {
+                if (!initFailedLogged) { initFailedLogged = true; Log.Warning("[RimExodus.Compat] wave clip submit failed: " + error.Message); }
+            }
+        }
+
+        private static bool EnsureInit()
+        {
+            if (commandType != null) return true;
+            if (initTried) return commandType != null;
+            initTried = true;
+            try
+            {
+                commandType = typeof(SeamlessTileRenderer).GetNestedType("TerrainDrawCommand", BindingFlags.NonPublic);
+                if (commandType == null) return false;
+                meshField = commandType.GetField("mesh");
+                materialField = commandType.GetField("material");
+                matrixField = commandType.GetField("matrix");
+                renderQueueField = commandType.GetField("renderQueue");
+                renderLayerField = commandType.GetField("renderLayer");
+                sequenceField = commandType.GetField("sequence");
+                drawCommandsField = typeof(SeamlessTileRenderer).GetField("drawCommands", BindingFlags.Instance | BindingFlags.NonPublic);
+                nextSequenceField = typeof(SeamlessTileRenderer).GetField("nextSequence", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (drawCommandsField == null || nextSequenceField == null)
+                {
+                    Log.Warning("[RimExodus.Compat] wave clip: drawCommands/nextSequence not found.");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception error)
+            {
+                if (!initFailedLogged) { initFailedLogged = true; Log.Warning("[RimExodus.Compat] wave clip init failed: " + error.Message); }
+                return false;
+            }
+        }
+
+        internal static string DebugText()
+        {
+            return "waveClip dropped=" + droppedQuads + " sections=" + drawnSections + " earlier=" + Earlier.Count;
+        }
+    }
+}

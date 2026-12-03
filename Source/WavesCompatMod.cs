@@ -61,6 +61,8 @@ namespace RimExodusWaves
                 "RimExodusWaves_DrawNeighborWavesTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_WorldSpaceWaveUv".Translate(), ref Settings.worldSpaceWaveUv,
                 "RimExodusWaves_WorldSpaceWaveUvTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_ClipWaveOverlap".Translate(), ref Settings.clipWaveOverlap,
+                "RimExodusWaves_ClipWaveOverlapTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_DrawNeighborRivers".Translate(), ref Settings.drawNeighborRivers,
                 "RimExodusWaves_DrawNeighborRiversTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_DrawNeighborSnow".Translate(), ref Settings.drawNeighborSnow,
@@ -129,6 +131,7 @@ namespace RimExodusWaves
         public bool drawNeighborShadows = true;
         public bool shoreBeyond = true;
         public bool worldSpaceWaveUv = true;
+        public bool clipWaveOverlap = true;
 
         // 降频地图的 tick 白名单
         public bool whitelistWeather = true;
@@ -145,6 +148,7 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref drawNeighborShadows, "drawNeighborShadows", true);
             Scribe_Values.Look(ref shoreBeyond, "shoreBeyond", true);
             Scribe_Values.Look(ref worldSpaceWaveUv, "worldSpaceWaveUv", true);
+            Scribe_Values.Look(ref clipWaveOverlap, "clipWaveOverlap", true);
             Scribe_Values.Look(ref whitelistWeather, "whitelistWeather", true);
             Scribe_Values.Look(ref whitelistWater, "whitelistWater", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);

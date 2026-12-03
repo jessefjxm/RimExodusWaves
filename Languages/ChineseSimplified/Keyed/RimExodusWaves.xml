@@ -3,6 +3,8 @@
   <RimExodusWaves_GroupRender>邻图渲染（每层可单独关，便于 A/B）</RimExodusWaves_GroupRender>
   <RimExodusWaves_DrawNeighborWaves>邻图波浪（Waves）</RimExodusWaves_DrawNeighborWaves>
   <RimExodusWaves_DrawNeighborWavesTip>把邻图的 Waves 浪面也画出来：波浪不再在地图边界处中断。</RimExodusWaves_DrawNeighborWavesTip>
+  <RimExodusWaves_ClipWaveOverlap>浪面重叠裁剪（消除接缝双画）</RimExodusWaves_ClipWaveOverlap>
+  <RimExodusWaves_ClipWaveOverlapTip>邻图与宿主/其他邻图重叠时，只在“对方真的画了浪面”的格子上跳过重复的浪，避免接缝处叠两层出现白线；不会把唯一一层浪裁掉。</RimExodusWaves_ClipWaveOverlapTip>
   <RimExodusWaves_WorldSpaceWaveUv>波浪 / 河流 UV 用世界坐标（消除地图接缝线）</RimExodusWaves_WorldSpaceWaveUv>
   <RimExodusWaves_WorldSpaceWaveUvTip>Waves 的浪纹、Living Waters 的河/湖面 UV 默认按每张地图的本地坐标算，接缝处纹理跳变会露出细线；打开后按世界坐标算，相邻地图的水面纹理连续。</RimExodusWaves_WorldSpaceWaveUvTip>
   <RimExodusWaves_DrawNeighborRivers>邻图河流（Living Waters）</RimExodusWaves_DrawNeighborRivers>

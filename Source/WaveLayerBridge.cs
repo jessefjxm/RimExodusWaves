@@ -240,6 +240,7 @@ namespace RimExodusWaves
             var matrix = Matrix4x4.TRS(offsetVec, Quaternion.identity, Vector3.one);
 
             var host = Find.CurrentMap;
+            WaveClip.BeginFrame(host);
             var shoreVersion = VersionOf(neighbour);
             var glowing = Glowing;
             var captureEnabled = CaptureLayerTypes.Count > 0 && CollectFrameworkCommandMethod != null && FrameworkEnabled;
@@ -258,7 +259,7 @@ namespace RimExodusWaves
                     if (section == null) continue;
                     if (!view.Overlaps(section.Bounds)) continue;
 
-                    if (wantWaves) drawn += CollectWaves(renderer, section, matrix, shoreVersion, glowing);
+                    if (wantWaves) drawn += CollectWaves(renderer, neighbour, offsetInt, section, matrix, shoreVersion, glowing);
 
                     for (var i = 0; i < SubmeshLayerTypes.Count; i++)
                     {
@@ -352,8 +353,8 @@ namespace RimExodusWaves
         }
 
         // ------------------------------------------------------------------ Waves
-        private static int CollectWaves(SeamlessTileRenderer renderer, Section section, Matrix4x4 matrix,
-            int shoreVersion, bool glowing)
+        private static int CollectWaves(SeamlessTileRenderer renderer, Map neighbour, IntVec3 offset, Section section,
+            Matrix4x4 matrix, int shoreVersion, bool glowing)
         {
             var layer = section.GetLayer(WavesLayerType) as SectionLayer_Waves;
             if (layer == null || !layer.Visible) return 0;
@@ -371,6 +372,7 @@ namespace RimExodusWaves
                     if (glow[i] != null) glow[i].disabled = !glowing;
             }
 
+            if (WaveClip.DrawSection(renderer, neighbour, offset, section, layer, matrix)) return 1;
             return CollectLayer(renderer, section, layer, matrix) ? 1 : 0;
         }
 

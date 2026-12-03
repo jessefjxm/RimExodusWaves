@@ -91,6 +91,7 @@ namespace RimExodusWaves
         }
 
         // ---- 通用 ----
+        private static readonly HashSet<int> snowSeeded = new HashSet<int>();
         private static int frame = -1;
         private static int snowDiagFrame = -100000;
         private static int rebuilds;
@@ -230,6 +231,7 @@ namespace RimExodusWaves
             Vector3 offsetVec, CellRect hostViewRect)
         {
             if (!Available || renderer == null || neighbour == null || neighbour.Disposed) return;
+
             if (IncrementalMapGenerator.IsGenerating(neighbour))
             {
                 if (!loggedGeneratingNeighbours.Contains(neighbour.uniqueID))
@@ -261,6 +263,7 @@ namespace RimExodusWaves
             var matrix = Matrix4x4.TRS(offsetVec, Quaternion.identity, Vector3.one);
 
             var host = Find.CurrentMap;
+            TrySeedSnow(host, neighbour, offsetInt);
             WaveClip.BeginFrame(host);
             var shoreVersion = VersionOf(neighbour);
             var glowing = Glowing;
@@ -428,6 +431,53 @@ namespace RimExodusWaves
         /// 邻图不被天气 tick，snowGrid 恒为 0；把宿主图对应格的雪深临时写进邻图 snowGrid（按 offset 对齐），
         /// 重建这个 section 的雪层子网格，再原样还原——不动存档、不改邻图的实际数据。
         /// </summary>
+        /// <summary>
+        /// 一次性把宿主雪深播种到还没有雪的邻图（含宿主覆盖范围之外的格，用宿主边缘值延伸）。
+        /// 休眠/降频邻图在存档里雪深为 0，靠 tick 积累要游戏内好几天；用户切到邻图边缘会看到一块棕色“无雪地图”。
+        /// 播种后邻图雪层按自己的数据重建，之后由天气 tick 正常增减。只在邻图雪深明显低于宿主时执行一次。
+        /// </summary>
+        private static void TrySeedSnow(Map host, Map neighbour, IntVec3 offset)
+        {
+            if (host == null || neighbour == null || host == neighbour || host.Disposed || neighbour.Disposed) return;
+            if (!snowSeeded.Add(neighbour.uniqueID)) return;
+            if (SnowDepthRef == null) return;
+            if (WavesCompatMod.Settings != null && !WavesCompatMod.Settings.drawNeighborSnow) return;
+            try
+            {
+                ref var hostGrid = ref SnowDepthRef(host.snowGrid);
+                ref var nbGrid = ref SnowDepthRef(neighbour.snowGrid);
+                if (!hostGrid.IsCreated || !nbGrid.IsCreated) return;
+                var hostMax = 0f;
+                for (var i = 0; i < hostGrid.Length; i++) if (hostGrid[i] > hostMax) hostMax = hostGrid[i];
+                if (hostMax < 0.05f) { snowSeeded.Remove(neighbour.uniqueID); return; }
+                var nbMax = 0f;
+                for (var i = 0; i < nbGrid.Length; i++) if (nbGrid[i] > nbMax) nbMax = nbGrid[i];
+                if (nbMax > hostMax * 0.5f) return;
+
+                var nbIndices = neighbour.cellIndices;
+                var hostIndices = host.cellIndices;
+                var size = neighbour.Size;
+                var hostSize = host.Size;
+                for (var z = 0; z < size.z; z++)
+                {
+                    for (var x = 0; x < size.x; x++)
+                    {
+                        var hx = x + offset.x;
+                        var hz = z + offset.z;
+                        if (hx < 0) hx = 0; else if (hx >= hostSize.x) hx = hostSize.x - 1;
+                        if (hz < 0) hz = 0; else if (hz >= hostSize.z) hz = hostSize.z - 1;
+                        nbGrid[nbIndices.CellToIndex(x, z)] = hostGrid[hostIndices.CellToIndex(hx, hz)];
+                    }
+                }
+                Log.Warning("[RimExodus.Compat] snow seed: neighbour=" + neighbour.uniqueID + " offset=(" + offset.x + "," + offset.z
+                    + ") hostMax=" + hostMax + " nbMaxBefore=" + nbMax + " cells=" + (size.x * size.z));
+            }
+            catch (Exception error)
+            {
+                Log.Warning("[RimExodus.Compat] snow seed failed: " + error.Message);
+            }
+        }
+
         private static bool RefreshSnow(Map host, Map neighbour, Section section, SectionLayer snowLayer, IntVec3 offset)
         {
             if (SnowDepthRef == null || host == null || host == neighbour || host.Disposed) return false;

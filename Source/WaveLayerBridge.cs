@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.IO;
 using HarmonyLib;
 using RimExodus;
 using RimExodus.Maps;
@@ -77,9 +78,21 @@ namespace RimExodusWaves
         private const int SnowRefreshFrames = 120;   // 每个 section 最多每 120 帧重建一次
         private static int snowBudget;
         private static readonly Dictionary<int, bool> loggedSnowNeighbours = new Dictionary<int, bool>();
+        private static readonly HashSet<int> loggedGeneratingNeighbours = new HashSet<int>();
+        private sealed class SnowDiag { public int Sections, Tried, Ok, Visible; }
+        private static readonly Dictionary<int, SnowDiag> snowDiag = new Dictionary<int, SnowDiag>();
+        private static void SnowCount(int id, int field)
+        {
+            if (!snowDiag.TryGetValue(id, out var d)) { d = new SnowDiag(); snowDiag[id] = d; }
+            if (field == 0) d.Sections++;
+            else if (field == 1) d.Tried++;
+            else if (field == 2) d.Ok++;
+            else d.Visible++;
+        }
 
         // ---- 通用 ----
         private static int frame = -1;
+        private static int snowDiagFrame = -100000;
         private static int rebuilds;
         private static bool errorLogged;
         private static int lastLogFrame = -100000;
@@ -217,7 +230,15 @@ namespace RimExodusWaves
             Vector3 offsetVec, CellRect hostViewRect)
         {
             if (!Available || renderer == null || neighbour == null || neighbour.Disposed) return;
-            if (IncrementalMapGenerator.IsGenerating(neighbour)) return;
+            if (IncrementalMapGenerator.IsGenerating(neighbour))
+            {
+                if (!loggedGeneratingNeighbours.Contains(neighbour.uniqueID))
+                {
+                    loggedGeneratingNeighbours.Add(neighbour.uniqueID);
+                    Log.Warning("[RimExodus.Compat] skip generating neighbour=" + neighbour.uniqueID);
+                }
+                return;
+            }
 
             // LW 若晚于本包加载，PatchAll 时拿不到 SectionLayer_Rivers；每帧补一次（幂等、已挂则直接返回）。
             RiverUvSeam.TryPatch(WavesCompatMod.HarmonyInstance);
@@ -247,7 +268,7 @@ namespace RimExodusWaves
             Action<MapDrawCommand> collector = captureEnabled ? GetCollector(renderer) : null;
 
             // 每张邻图每帧给 6 个 section 的雪层重建预算（跨邻图公平，避免第一张邻图吃光）。
-            snowBudget = 6;
+            snowBudget = 32;
             var snowRefreshed = 0;
             var snowCollected = 0;
             var drawn = 0;
@@ -270,8 +291,17 @@ namespace RimExodusWaves
 
                         if (type == SnowLayerType)
                         {
-                            if (RefreshSnow(host, neighbour, section, layer, offsetInt)) snowRefreshed++;
-                            if (HasVisibleSubmesh(layer)) snowCollected++;
+                            SnowCount(neighbour.uniqueID, 0);
+                            SnowCount(neighbour.uniqueID, 1);
+                            // v1.7.2：直接强制重建“没有可见雪”的雪层，由 SnowMirrorPatch 在 Regenerate 里
+                            // 临时写入宿主雪深。旧的 RefreshSnow 有预算/节流，部分邻图（如 map 6）永远轮不到。
+                            if (host != null && !HasVisibleSubmesh(layer) && snowBudget > 0)
+                            {
+                                snowBudget--;
+                                try { layer.Regenerate(); snowRefreshed++; SnowCount(neighbour.uniqueID, 2); }
+                                catch { }
+                            }
+                            if (HasVisibleSubmesh(layer)) { snowCollected++; SnowCount(neighbour.uniqueID, 3); }
                         }
                         else if (layer.Dirty && TakeRebuild()) layer.Regenerate();
 
@@ -305,6 +335,21 @@ namespace RimExodusWaves
                 }
             }
 
+            if (Time.frameCount - snowDiagFrame > 300)
+            {
+                snowDiagFrame = Time.frameCount;
+                try
+                {
+                    var sb = new System.Text.StringBuilder();
+                    foreach (var kv in snowDiag)
+                        sb.Append(kv.Key).Append(':').Append(kv.Value.Sections).Append('/').Append(kv.Value.Tried)
+                          .Append('/').Append(kv.Value.Ok).Append('/').Append(kv.Value.Visible).Append(' ');
+                    File.AppendAllText(Path.Combine(Path.GetTempPath(), "rex-snow.log"), DateTime.Now.ToString("HH:mm:ss ") + sb.ToString() + "\n");
+                    snowDiag.Clear();
+                }
+                catch { }
+            }
+
             if (!loggedSnowNeighbours.ContainsKey(neighbour.uniqueID))
             {
                 loggedSnowNeighbours[neighbour.uniqueID] = true;
@@ -324,6 +369,8 @@ namespace RimExodusWaves
                     + " hostSize=" + (host == null ? "?" : host.Size.x + "x" + host.Size.z)
                     + " nbSize=" + neighbour.Size.x + "x" + neighbour.Size.z
                     + " overlap=" + overlapW + "x" + overlapH
+                    + " snowRefreshed=" + snowRefreshed + " snowCollected=" + snowCollected
+                    + " drawn=" + drawn
                     + " origins=" + hostOrigin + "/" + nbOrigin
                     + " uvRegens=" + WaveSeamContext.BeginCount
                     + " shoreAsks=" + ShoreBeyond.CountersText());

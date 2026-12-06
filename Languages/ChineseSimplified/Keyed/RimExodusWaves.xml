@@ -26,6 +26,8 @@
   <RimExodusWaves_ClipFade>波浪重叠淡出：{0} 格</RimExodusWaves_ClipFade>
   <RimExodusWaves_SeamBandWaves>六边形边缘也画浪</RimExodusWaves_SeamBandWaves>
   <RimExodusWaves_SeamBandWavesTip>每张图被裁成六边形时，边缘那 1–2 格在浪层里算陆地，于是沿边一条没有浪的平带。开启后逐顶点抄取紧邻的真实浪面数据来画这几格，接缝就和同一片海连起来了（不动地形，六边形形状不变）。</RimExodusWaves_SeamBandWavesTip>
+  <RimExodusWaves_VoidAsSea>六边形外按海处理（去掉假海岸）</RimExodusWaves_VoidAsSea>
+  <RimExodusWaves_VoidAsSeaTip>Waves 的岸线场只认两种海水地形，RimExodus 裁六边形留下的 void 格会被当成陆地，于是沿每条六边形边都画出一圈假海岸（看起来一半是水面、一半是波浪）。开启后岸线场把「最近的真实地形是海」的 void 格算成海，浪面自然铺过接缝；不改地形，也不影响寻路。</RimExodusWaves_VoidAsSeaTip>
   <RimExodusWaves_GroupTick>降频地图的 tick 白名单</RimExodusWaves_GroupTick>
   <RimExodusWaves_WhitelistWeather>天气 / 温度 / 风 全速 tick</RimExodusWaves_WhitelistWeather>
   <RimExodusWaves_WhitelistWeatherTip>被降频跳过的 tick 里补跑 WeatherManagerTick、WeatherDeciderTick、风与温度：邻图的降雪 / 融雪 / 天气推进不再慢 N 倍。</RimExodusWaves_WhitelistWeatherTip>

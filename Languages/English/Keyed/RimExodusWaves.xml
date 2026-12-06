@@ -26,6 +26,8 @@
   <RimExodusWaves_ClipFade>Wave overlap fade: {0} cells</RimExodusWaves_ClipFade>
   <RimExodusWaves_SeamBandWaves>Waves on the hexagon rim</RimExodusWaves_SeamBandWaves>
   <RimExodusWaves_SeamBandWavesTip>The 1-2 cells cut away by each map's hexagon are land for the wave layer, so the rim shows as a flat strip. This samples the neighbouring real wave surface per corner and paints those cells with it, so the rim blends into the same sea (terrain and map shape are untouched).</RimExodusWaves_SeamBandWavesTip>
+  <RimExodusWaves_VoidAsSea>Treat the void beyond the hexagon as sea</RimExodusWaves_VoidAsSea>
+  <RimExodusWaves_VoidAsSeaTip>Waves' shore field only recognises two ocean terrain defs, so the void cells left by RimExodus' hexagonal cut are land to it and every hexagon rim gets a fake coastline (looks half water, half waves). With this on, void cells whose nearest real terrain is sea count as sea in the shore field, so waves flow across the seam. Terrain is untouched, so pathing is unaffected.</RimExodusWaves_VoidAsSeaTip>
   <RimExodusWaves_GroupTick>Throttled-map tick whitelist</RimExodusWaves_GroupTick>
   <RimExodusWaves_WhitelistWeather>Full-speed weather / temperature / wind</RimExodusWaves_WhitelistWeather>
   <RimExodusWaves_WhitelistWeatherTip>On ticks skipped by the throttle, run WeatherManagerTick, WeatherDeciderTick, wind and temperature: snowfall, thaw and weather on neighbouring maps no longer run N times slower.</RimExodusWaves_WhitelistWeatherTip>

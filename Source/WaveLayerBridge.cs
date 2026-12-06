@@ -246,7 +246,7 @@ namespace RimExodusWaves
             RiverUvSeam.TryPatch(WavesCompatMod.HarmonyInstance);
 
             var settings = WavesCompatMod.Settings;
-            var wantWaves = settings == null || settings.drawNeighborWaves;
+            var wantWaves = (settings == null || settings.drawNeighborWaves) && !DevLayerToggles.NeighbourWavesOff;
             var wantShadows = settings == null || settings.drawNeighborShadows;
             var wantAnyLayer = settings == null
                 || settings.drawNeighborRivers || settings.drawNeighborSnow

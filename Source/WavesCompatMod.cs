@@ -53,6 +53,7 @@ namespace RimExodusWaves
             PanSweep.Install(HarmonyInstance);
             SeamDiagnostics.Install(HarmonyInstance);
             NeighbourBandWaves.Install(HarmonyInstance);
+            VoidSeaField.Install(HarmonyInstance);
             VoidWaterQuadTrim.Install(HarmonyInstance);
             VoidRingWater.Install(HarmonyInstance);
             RegisterShoreBeyond();
@@ -98,6 +99,8 @@ namespace RimExodusWaves
             Settings.clipFadeCells = (int)System.Math.Round(listing.Slider(Settings.clipFadeCells, 0f, 8f));
             listing.CheckboxLabeled("RimExodusWaves_SeamBandWaves".Translate(), ref Settings.seamBandWaves,
                 "RimExodusWaves_SeamBandWavesTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_VoidAsSea".Translate(), ref Settings.voidAsSea,
+                "RimExodusWaves_VoidAsSeaTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_WaveInVoid".Translate(), ref Settings.waveInVoid,
                 "RimExodusWaves_WaveInVoidTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_HideVoidShadow".Translate(), ref Settings.hideVoidShadow,
@@ -170,6 +173,8 @@ namespace RimExodusWaves
         public bool voidRingWater = false;
         public bool neighbourBandWaves = true;
         public int seamBandFadeCells = 3;
+        /// <summary>2026-12-06：把「最近实例地形是海」的 void 格在 Waves 岸线场里算成海（去掉六边形边的假海岸）。</summary>
+        public bool voidAsSea = true;
         public int clipFadeCells = 0;
         public bool hideVoidShadow = false;
         public bool trimWaveAtMapEdge = true;
@@ -200,6 +205,7 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref fixVoidWaterAlpha, "fixVoidWaterAlpha", false);
             Scribe_Values.Look(ref voidRingWater, "voidRingWater", false);
             Scribe_Values.Look(ref neighbourBandWaves, "neighbourBandWaves", true);
+            Scribe_Values.Look(ref voidAsSea, "voidAsSea", true);
             Scribe_Values.Look(ref seamBandFadeCells, "seamBandFadeCells", 3);
             Scribe_Values.Look(ref clipFadeCells, "clipFadeCells", 0);
             Scribe_Values.Look(ref hideVoidShadow, "hideVoidShadow", false);

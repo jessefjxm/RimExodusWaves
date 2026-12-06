@@ -36,13 +36,33 @@ namespace RimExodusWaves
             Settings = GetSettings<WavesCompatSettings>();
             HarmonyInstance = new Harmony(HarmonyId);
             HarmonyInstance.PatchAll(System.Reflection.Assembly.GetExecutingAssembly());
+            // 2026-12-04 清理：测试台/实验补丁全部停用，只留两项已实机验证的修复。
+            //   - WaveEdgeTrim：地图方框边界白线（trimWaveAtMapEdge）
+            //   - CloudShadowBridge：邻图云影（drawNeighborClouds）
+            // 停用（代码保留但不挂）：TestHarness 相机/开关台、ShoreEdgeClamp、HideVoidTerrain、NeighborWeatherBridge。
+            // 2026-12-04 21:20 紧急停用：用户报「暂停都不到 1fps」，先把本会话加的两项全部关掉，
+            // 让游戏回到本会话之前的状态，再逐项二分定位（代码保留，确认无性能问题后再挂回）。
+            PerfProbe.Install(HarmonyInstance);
+            // CloudShadowBridge.Install(HarmonyInstance);
+            WaveEdgeTrim.Install(HarmonyInstance);
             RiverUvSeam.TryPatch(HarmonyInstance);
+            WaveBackdropOverlay.Install(HarmonyInstance);
+            SeamGapSea.Install(HarmonyInstance);
+            VoidShadowHide.Install(HarmonyInstance);
+            DevCameraPin.Install(HarmonyInstance);
+            PanSweep.Install(HarmonyInstance);
+            SeamDiagnostics.Install(HarmonyInstance);
+            NeighbourBandWaves.Install(HarmonyInstance);
+            DevForceWaveRebuild.Install(HarmonyInstance);
+            VoidWaterQuadTrim.Install(HarmonyInstance);
+            VoidRingWater.Install(HarmonyInstance);
             RegisterShoreBeyond();
             Log.Message("[RimExodus.Compat] loaded. waves=" + Settings.drawNeighborWaves
                 + " rivers=" + Settings.drawNeighborRivers
                 + " snow=" + Settings.drawNeighborSnow
                 + " eaves=" + Settings.drawNeighborEaves
                 + " shadows=" + Settings.drawNeighborShadows
+                + " clouds=" + Settings.drawNeighborClouds
                 + " shore=" + Settings.shoreBeyond
                 + " tickWeather=" + Settings.whitelistWeather
                 + " tickWater=" + Settings.whitelistWater
@@ -71,8 +91,18 @@ namespace RimExodusWaves
                 "RimExodusWaves_DrawNeighborEavesTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_DrawNeighborShadows".Translate(), ref Settings.drawNeighborShadows,
                 "RimExodusWaves_DrawNeighborShadowsTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_DrawNeighborClouds".Translate(), ref Settings.drawNeighborClouds,
+                "RimExodusWaves_DrawNeighborCloudsTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_ShoreBeyond".Translate(), ref Settings.shoreBeyond,
                 "RimExodusWaves_ShoreBeyondTip".Translate());
+            listing.Label("RimExodusWaves_ClipFade".Translate(Settings.clipFadeCells.ToString()));
+            Settings.clipFadeCells = (int)System.Math.Round(listing.Slider(Settings.clipFadeCells, 0f, 8f));
+            listing.CheckboxLabeled("RimExodusWaves_SeamBandWaves".Translate(), ref Settings.seamBandWaves,
+                "RimExodusWaves_SeamBandWavesTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_WaveInVoid".Translate(), ref Settings.waveInVoid,
+                "RimExodusWaves_WaveInVoidTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_HideVoidShadow".Translate(), ref Settings.hideVoidShadow,
+                "RimExodusWaves_HideVoidShadowTip".Translate());
 
             listing.GapLine();
             listing.Label("RimExodusWaves_GroupTick".Translate());
@@ -129,7 +159,21 @@ namespace RimExodusWaves
         public bool drawNeighborSnow = true;
         public bool drawNeighborEaves = true;
         public bool drawNeighborShadows = true;
+        public bool drawNeighborClouds = true;
         public bool shoreBeyond = true;
+        public bool waveInVoid = true;
+        public bool seamBandWaves = false;
+        public bool seamGapSea = false;
+        public bool seamGapWater = false;
+        public bool trimVoidWater = true;
+        public bool retintVoidWater = false;
+        public bool fixVoidWaterAlpha = false;
+        public bool voidRingWater = false;
+        public bool neighbourBandWaves = true;
+        public int seamBandFadeCells = 3;
+        public int clipFadeCells = 0;
+        public bool hideVoidShadow = false;
+        public bool trimWaveAtMapEdge = true;
         public bool worldSpaceWaveUv = true;
         public bool clipWaveOverlap = true;
 
@@ -146,7 +190,21 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref drawNeighborSnow, "drawNeighborSnow", true);
             Scribe_Values.Look(ref drawNeighborEaves, "drawNeighborEaves", true);
             Scribe_Values.Look(ref drawNeighborShadows, "drawNeighborShadows", true);
+            Scribe_Values.Look(ref drawNeighborClouds, "drawNeighborClouds", true);
             Scribe_Values.Look(ref shoreBeyond, "shoreBeyond", true);
+                        Scribe_Values.Look(ref waveInVoid, "waveInVoid", true);
+            Scribe_Values.Look(ref seamBandWaves, "seamBandWaves", false);
+            Scribe_Values.Look(ref seamGapSea, "seamGapSea", false);
+            Scribe_Values.Look(ref seamGapWater, "seamGapWater", false);
+            Scribe_Values.Look(ref trimVoidWater, "trimVoidWater", true);
+            Scribe_Values.Look(ref retintVoidWater, "retintVoidWater", false);
+            Scribe_Values.Look(ref fixVoidWaterAlpha, "fixVoidWaterAlpha", false);
+            Scribe_Values.Look(ref voidRingWater, "voidRingWater", false);
+            Scribe_Values.Look(ref neighbourBandWaves, "neighbourBandWaves", true);
+            Scribe_Values.Look(ref seamBandFadeCells, "seamBandFadeCells", 3);
+            Scribe_Values.Look(ref clipFadeCells, "clipFadeCells", 0);
+            Scribe_Values.Look(ref hideVoidShadow, "hideVoidShadow", false);
+            Scribe_Values.Look(ref trimWaveAtMapEdge, "trimWaveAtMapEdge", true);
             Scribe_Values.Look(ref worldSpaceWaveUv, "worldSpaceWaveUv", true);
             Scribe_Values.Look(ref clipWaveOverlap, "clipWaveOverlap", true);
             Scribe_Values.Look(ref whitelistWeather, "whitelistWeather", true);

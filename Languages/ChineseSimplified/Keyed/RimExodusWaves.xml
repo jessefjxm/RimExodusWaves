@@ -17,6 +17,19 @@
   <RimExodusWaves_DrawNeighborShadowsTip>用 MapDrawCapture 捕获 SchattenSchicht / LiveSchatten 的绘制，带到邻图上（装了 WR 才生效）。</RimExodusWaves_DrawNeighborShadowsTip>
   <RimExodusWaves_ShoreBeyond>图外岸线由邻图回答（Waves）</RimExodusWaves_ShoreBeyond>
   <RimExodusWaves_ShoreBeyondTip>通过 WavesApi.AddShoreBeyondMap：图外每一格向相邻地图查询真实的岸线数据（休眠邻图也回答）。</RimExodusWaves_ShoreBeyondTip>
+  <RimExodusWaves_WaveInVoid>接缝缝隙里也画浪</RimExodusWaves_WaveInVoid>
+  <RimExodusWaves_WaveInVoidTip>没有任何地图覆盖的格（地图方框之间的接缝）由 RimExodus 补上水面；开这个再按同一套距离场补一层 Waves 自己的浪层，缝里就不会是一块静止的水。</RimExodusWaves_WaveInVoidTip>
+  <RimExodusWaves_HideVoidShadow>接缝不再画虚空暗影</RimExodusWaves_HideVoidShadow>
+  <RimExodusWaves_HideVoidShadowTip>地图六边形裁切掉的那 1–2 格会画一块近黑的占位暗影，它压在水面和浪面之上，表现为接缝边上的暗带。关掉它，补画出来的海水和浪就露出来了。</RimExodusWaves_HideVoidShadowTip>
+  <RimExodusWaves_SeamRingWaves>六边形边缘也画浪</RimExodusWaves_SeamRingWaves>
+  <RimExodusWaves_SeamRingWavesTip>地图被裁成六边形后，边上那 1–2 格在浪层里被当成陆地，于是沿边一条没有浪的平带。开启后浪层把这几格按海水处理（地形本身不动，六边形形状不变）。</RimExodusWaves_SeamRingWavesTip>
+  <RimExodusWaves_ClipFade>波浪重叠淡出：{0} 格</RimExodusWaves_ClipFade>
+  <RimExodusWaves_FeatherWaveEdge>地图边界浪羽化（4 格 alpha 渐变）</RimExodusWaves_FeatherWaveEdge>
+  <RimExodusWaves_FeatherWaveEdgeTip>在方形地图边界把本图浪的 alpha 按到边距离淡出（4 格），把原来的硬切口变成渐变。\n\n性能 A/B：关掉后边界恢复成旧的硬切（1 格刀口），可以直接对比画面。默认：开。</RimExodusWaves_FeatherWaveEdgeTip>
+  <RimExodusWaves_WaveDrawRadius>浪绘制距离 LOD：{0} 格（0 = 关闭）</RimExodusWaves_WaveDrawRadius>
+  <RimExodusWaves_WaveDrawRadiusTip>只绘制相机周围这个半径内的浪层；越远越省。0 = 关闭（全画）。\n\n远景/拉远时浪层是最大的开销（实测关掉浪层远景从 36 → 66 fps）；把半径调到 24 后各档缩放都能稳定 60+。代价是拉远时视野边缘看不到浪（只有相机附近有）。默认：24。</RimExodusWaves_WaveDrawRadiusTip>
+  <RimExodusWaves_SeamBandWaves>六边形边缘也画浪</RimExodusWaves_SeamBandWaves>
+  <RimExodusWaves_SeamBandWavesTip>每张图被裁成六边形时，边缘那 1–2 格在浪层里算陆地，于是沿边一条没有浪的平带。开启后逐顶点抄取紧邻的真实浪面数据来画这几格，接缝就和同一片海连起来了（不动地形，六边形形状不变）。</RimExodusWaves_SeamBandWavesTip>
   <RimExodusWaves_GroupTick>降频地图的 tick 白名单</RimExodusWaves_GroupTick>
   <RimExodusWaves_WhitelistWeather>天气 / 温度 / 风 全速 tick</RimExodusWaves_WhitelistWeather>
   <RimExodusWaves_WhitelistWeatherTip>被降频跳过的 tick 里补跑 WeatherManagerTick、WeatherDeciderTick、风与温度：邻图的降雪 / 融雪 / 天气推进不再慢 N 倍。</RimExodusWaves_WhitelistWeatherTip>
@@ -24,4 +37,6 @@
   <RimExodusWaves_WhitelistWaterTip>被降频跳过的 tick 里补跑水面结冰组件（Weather Reimagined 的 Vereisung）：邻图的湖面 / 海面能按温度正常结冰。</RimExodusWaves_WhitelistWaterTip>
   <RimExodusWaves_DebugLog>诊断日志（每 300 帧一条）</RimExodusWaves_DebugLog>
   <RimExodusWaves_DebugLogTip>在 Player.log 里记录邻图收集 / tick 白名单统计，排查用。</RimExodusWaves_DebugLogTip>
+  <RimExodusWaves_DrawNeighborClouds>邻图云影（Dynamic Atmosphere）</RimExodusWaves_DrawNeighborClouds>
+  <RimExodusWaves_DrawNeighborCloudsTip>DA 只给当前图画地图云影。开启后按每张可见邻图自己的方框重放一次，切焦点时云不再变。</RimExodusWaves_DrawNeighborCloudsTip>
 </LanguageData>

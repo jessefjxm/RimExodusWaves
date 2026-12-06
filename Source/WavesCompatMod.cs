@@ -54,6 +54,7 @@ namespace RimExodusWaves
             SeamDiagnostics.Install(HarmonyInstance);
             NeighbourBandWaves.Install(HarmonyInstance);
             DevForceWaveRebuild.Install(HarmonyInstance);
+            DevWaveLod.Install(HarmonyInstance);
             VoidWaterQuadTrim.Install(HarmonyInstance);
             VoidRingWater.Install(HarmonyInstance);
             RegisterShoreBeyond();
@@ -95,6 +96,14 @@ namespace RimExodusWaves
                 "RimExodusWaves_DrawNeighborCloudsTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_ShoreBeyond".Translate(), ref Settings.shoreBeyond,
                 "RimExodusWaves_ShoreBeyondTip".Translate());
+            var feather = Settings.featherWaveEdge;
+            listing.CheckboxLabeled("RimExodusWaves_FeatherWaveEdge".Translate(), ref feather,
+                "RimExodusWaves_FeatherWaveEdgeTip".Translate());
+            Settings.featherWaveEdge = feather;
+
+            listing.Label("RimExodusWaves_WaveDrawRadius".Translate(Settings.waveDrawRadius.ToString()));
+            Settings.waveDrawRadius = (int)listing.Slider(Settings.waveDrawRadius, 0f, 60f);
+
             listing.Label("RimExodusWaves_ClipFade".Translate(Settings.clipFadeCells.ToString()));
             Settings.clipFadeCells = (int)System.Math.Round(listing.Slider(Settings.clipFadeCells, 0f, 8f));
             listing.CheckboxLabeled("RimExodusWaves_SeamBandWaves".Translate(), ref Settings.seamBandWaves,
@@ -171,6 +180,11 @@ namespace RimExodusWaves
         public bool voidRingWater = false;
         public bool neighbourBandWaves = true;
         public int seamBandFadeCells = 3;
+        public bool featherWaveEdge = true;
+
+        /// <summary>浪的绘制距离 LOD（格）。0 = 关闭；&gt;0 时只画相机附近这个半径内的浪层。</summary>
+        public int waveDrawRadius = 24;
+
         public int clipFadeCells = 0;
         public bool hideVoidShadow = false;
         public bool trimWaveAtMapEdge = true;
@@ -202,6 +216,8 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref voidRingWater, "voidRingWater", false);
             Scribe_Values.Look(ref neighbourBandWaves, "neighbourBandWaves", true);
             Scribe_Values.Look(ref seamBandFadeCells, "seamBandFadeCells", 3);
+            Scribe_Values.Look(ref featherWaveEdge, "featherWaveEdge", true);
+            Scribe_Values.Look(ref waveDrawRadius, "waveDrawRadius", 24);
             Scribe_Values.Look(ref clipFadeCells, "clipFadeCells", 0);
             Scribe_Values.Look(ref hideVoidShadow, "hideVoidShadow", false);
             Scribe_Values.Look(ref trimWaveAtMapEdge, "trimWaveAtMapEdge", true);

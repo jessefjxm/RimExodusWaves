@@ -23,7 +23,7 @@ namespace RimExodusWaves
     /// </summary>
     internal static class WaveClip
     {
-        private sealed class DrawnNeighbour
+        internal sealed class DrawnNeighbour
         {
             public Map Map;
             public IntVec3 Offset;
@@ -38,12 +38,16 @@ namespace RimExodusWaves
 
         private static readonly List<DrawnNeighbour> Earlier = new List<DrawnNeighbour>();
         private static readonly Dictionary<long, CachedMesh> Cache = new Dictionary<long, CachedMesh>();
+
         private static readonly bool[] Mask = new bool[Section.Size * Section.Size];
         private static bool loggedProbe;
         private static int frame = -1;
         private static Map host;
         private static int droppedQuads;
         private static int drawnSections;
+        private static int builtFrame = -1;
+        private static int builtCount;
+        private const int BuildBudgetPerFrame = 2;
         private static bool logged;
 
         internal static bool Enabled
@@ -123,6 +127,16 @@ namespace RimExodusWaves
             if (coveredCount >= cells) return true;         // 整段都被覆盖：不用画
 
             var maskHash = MaskHash(rect);
+
+            // 2026-12-05：首次进入视野时，几十个 section 会在**同一帧**建裁剪网格，造成一次 60→40 的掉帧
+            // （用户实测"只卡一次，之后就正常"）。这里限流：本帧超出预算就先走普通路径（这一帧多画一点），
+            // 下一帧继续建，把尖峰摊平。
+            if (Time.frameCount != builtFrame)
+            {
+                builtFrame = Time.frameCount;
+                builtCount = 0;
+            }
+
             for (var i = 0; i < subs.Count; i++)
             {
                 var sub = subs[i];
@@ -138,7 +152,9 @@ namespace RimExodusWaves
                 }
                 else
                 {
+                    if (builtCount >= BuildBudgetPerFrame) return false;   // 本帧预算用完：交给普通路径，下帧再建
                     mesh = BuildClippedMesh(sub, rect);
+                    if (mesh != null) builtCount++;
                     if (mesh == null) { Cache.Remove(key); continue; }
                     if (cached != null) DestroyMesh(cached.Mesh);
                     if (Cache.Count > 3000) { ClearCache(); Cache.Clear(); }
@@ -160,6 +176,9 @@ namespace RimExodusWaves
         {
             return world.x >= 0 && world.z >= 0 && world.x < map.Size.x && world.z < map.Size.z;
         }
+
+        /// <summary>本帧已经画过的（邻图, 偏移）——补画层用它给邻图的六边形边缘补浪。</summary>
+        internal static IReadOnlyList<DrawnNeighbour> Drawn => Earlier;
 
         private static void MarkDrawn(Map map, IntVec3 offset)
         {
@@ -240,14 +259,28 @@ namespace RimExodusWaves
                 var cx = (int)minX - rect.minX;
                 var cz = (int)minZ - rect.minZ;
                 if (cx < 0 || cz < 0 || cx >= Section.Size || cz >= Section.Size) continue;
-                if (Mask[cz * Section.Size + cx]) { droppedQuads++; continue; }
+
+                // 2026-12-05：丢 quad 的地方改成**按到遮罩的距离淡出**。硬丢会在地图重叠处留下
+                // 一条"浪突然断掉"的直边（用户报的"两张图波浪诡异互相覆盖"）；渐变把这段过渡摊到
+                // FadeCells 格上，视觉上连续。
+                var fade = FadeAt(cx, cz);
+                if (fade <= 0f) { droppedQuads++; continue; }
+                if (fade < 1f && !hasColor) { droppedQuads++; continue; }
 
                 var baseIndex = outVerts.Count;
                 for (var i = 0; i < 4; i++)
                 {
                     outVerts.Add(verts[corners[i]]);
                     if (hasUv) outUvs.Add(uvs[corners[i]]);
-                    if (hasColor) outColors.Add(colors[corners[i]]);
+                    if (hasColor)
+                    {
+                        var c = colors[corners[i]];
+                        if (fade < 1f)
+                        {
+                            c.a = (byte)Mathf.Clamp(Mathf.RoundToInt(c.a * fade), 0, 255);
+                        }
+                        outColors.Add(c);
+                    }
                 }
                 outTris.Add(baseIndex); outTris.Add(baseIndex + 1); outTris.Add(baseIndex + 2);
                 outTris.Add(baseIndex); outTris.Add(baseIndex + 2); outTris.Add(baseIndex + 3);
@@ -264,6 +297,33 @@ namespace RimExodusWaves
             mesh.SetTriangles(outTris, 0);
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        /// <summary>渐变格数（0 = 关，退回硬丢）。</summary>
+        private static int FadeCells => WavesCompatMod.Settings == null ? 4 : WavesCompatMod.Settings.clipFadeCells;
+
+        /// <summary>该格到"已被更高优先级浪层覆盖"区域的距离 → alpha 系数（1=全画，0=完全丢掉）。</summary>
+        private static float FadeAt(int cx, int cz)
+        {
+            var fadeCells = FadeCells;
+            if (fadeCells <= 0) return Mask[cz * Section.Size + cx] ? 0f : 1f;
+            if (Mask[cz * Section.Size + cx]) return 0f;
+
+            var best = fadeCells + 1;
+            var minX = Math.Max(0, cx - fadeCells);
+            var maxX = Math.Min(Section.Size - 1, cx + fadeCells);
+            var minZ = Math.Max(0, cz - fadeCells);
+            var maxZ = Math.Min(Section.Size - 1, cz + fadeCells);
+            for (var z = minZ; z <= maxZ; z++)
+            for (var x = minX; x <= maxX; x++)
+            {
+                if (!Mask[z * Section.Size + x]) continue;
+                var d = Math.Max(Math.Abs(x - cx), Math.Abs(z - cz));
+                if (d < best) best = d;
+            }
+
+            if (best > fadeCells) return 1f;
+            return best / (float)(fadeCells + 1);
         }
 
         private static bool ValidIndices(int[] indices, int count)
@@ -306,7 +366,47 @@ namespace RimExodusWaves
         private static bool initTried;
         private static bool initFailedLogged;
 
-        private static void Submit(SeamlessTileRenderer renderer, Mesh mesh, Material material, Matrix4x4 matrix, int renderLayer)
+
+        /// <summary>建一个绘制命令实例（世界坐标几何，矩阵用单位阵）。给 `VoidRingWater` 复用。</summary>
+        internal static object CreateCommand(Mesh mesh, Material material, int renderQueue, int renderLayer)
+        {
+            if (!EnsureInit()) return null;
+            try
+            {
+                var command = Activator.CreateInstance(commandType);
+                meshField.SetValue(command, mesh);
+                materialField.SetValue(command, material);
+                matrixField.SetValue(command, Matrix4x4.identity);
+                renderQueueField.SetValue(command, renderQueue);
+                renderLayerField.SetValue(command, renderLayer);
+                return command;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>把已建好的命令加进本帧的绘制队列（每帧重新 Add 一次，避免反射重建）。</summary>
+        internal static void AddCommand(SeamlessTileRenderer renderer, object command)
+        {
+            if (!EnsureInit() || renderer == null || command == null) return;
+            try
+            {
+                var list = drawCommandsField.GetValue(renderer) as IList;
+                if (list == null) return;
+                var next = (int)nextSequenceField.GetValue(renderer);
+                sequenceField.SetValue(command, next);
+                nextSequenceField.SetValue(renderer, next + 1);
+                list.Add(command);
+            }
+            catch
+            {
+                // 尽力而为
+            }
+        }
+
+        internal static void Submit(SeamlessTileRenderer renderer, Mesh mesh, Material material, Matrix4x4 matrix, int renderLayer)
         {
             if (!EnsureInit()) return;
             try

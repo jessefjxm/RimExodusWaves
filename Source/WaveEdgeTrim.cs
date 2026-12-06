@@ -99,7 +99,8 @@ namespace RimExodusWaves
                         // 邻图浪从另一侧接上，过渡带里两层都半透明，视觉上是渐变而不是刀口。
                         var dist = Mathf.Min(Mathf.Min(v.x, v.z), Mathf.Min(size.x - v.x, size.z - v.z));
                         // dev A/B：`%TEMP%\rex-no-feather` 存在时退回旧的硬切（只削最外一圈）。
-                        var feather = !System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rex-no-feather"));
+                        var feather = (WavesCompatMod.Settings == null || WavesCompatMod.Settings.featherWaveEdge)
+                                      && !System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rex-no-feather"));
                         var fade = feather ? Mathf.Clamp01(dist / 4f) : Mathf.Clamp01(dist * 100f);
                         if (fade >= 0.999f) continue;
                         sub.colors[i] = new Color32(c.r, c.g, c.b, (byte)Mathf.RoundToInt(c.a * fade));

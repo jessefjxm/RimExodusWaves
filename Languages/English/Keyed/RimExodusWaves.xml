@@ -17,6 +17,19 @@
   <RimExodusWaves_DrawNeighborShadowsTip>Captures SchattenSchicht / LiveSchatten drawing through MapDrawCapture and replays it on neighbouring maps (requires Weather Reimagined).</RimExodusWaves_DrawNeighborShadowsTip>
   <RimExodusWaves_ShoreBeyond>Shore beyond the map (Waves)</RimExodusWaves_ShoreBeyond>
   <RimExodusWaves_ShoreBeyondTip>Through WavesApi.AddShoreBeyondMap: every cell outside the map asks the neighbouring map for its real shore data (dormant neighbours answer too).</RimExodusWaves_ShoreBeyondTip>
+  <RimExodusWaves_WaveInVoid>Waves in the seam gaps</RimExodusWaves_WaveInVoid>
+  <RimExodusWaves_WaveInVoidTip>Cells that no map covers (the seam between map squares) get the sea filled in by RimExodus; with this on they also get Waves' own wave layer, built from the same shore field, so the water is not a still patch.</RimExodusWaves_WaveInVoidTip>
+  <RimExodusWaves_HideVoidShadow>No void shadow at the seam</RimExodusWaves_HideVoidShadow>
+  <RimExodusWaves_HideVoidShadowTip>The 1-2 cells cut away by the map's hexagon draw a near-black placeholder shadow; that shadow sits on top of the water and waves and shows as a dark band along the seam. Hiding it lets the filled sea and its waves show through.</RimExodusWaves_HideVoidShadowTip>
+  <RimExodusWaves_SeamRingWaves>Waves on the map's hexagon rim</RimExodusWaves_SeamRingWaves>
+  <RimExodusWaves_SeamRingWavesTip>The 1-2 cells shaved off by the map's hexagon are treated as land by the wave layer, so the rim shows as a flat strip. This makes the wave layer treat those cells as sea (the terrain itself is untouched, so the hexagon keeps its shape).</RimExodusWaves_SeamRingWavesTip>
+  <RimExodusWaves_ClipFade>Wave overlap fade: {0} cells</RimExodusWaves_ClipFade>
+  <RimExodusWaves_FeatherWaveEdge>Feather waves at map borders (4-cell alpha ramp)</RimExodusWaves_FeatherWaveEdge>
+  <RimExodusWaves_FeatherWaveEdgeTip>Fades this map's wave alpha over the last 4 cells before the square map border, turning the old hard cut into a gradient.\n\nPerformance A/B: turning it off restores the old hard cut (1-cell knife edge) so you can compare directly. Default: on.</RimExodusWaves_FeatherWaveEdgeTip>
+  <RimExodusWaves_WaveDrawRadius>Wave draw distance LOD: {0} cells (0 = off)</RimExodusWaves_WaveDrawRadius>
+  <RimExodusWaves_WaveDrawRadiusTip>Only draw wave sections within this radius around the camera; farther means cheaper. 0 = off (draw everything).\n\nOn wide zoom the wave layer is the dominant cost (measured: turning waves off at wide zoom went from 36 to 66 fps); a radius of 24 keeps every zoom at 60+. The trade-off is that when zoomed far out the wave layer disappears toward the screen edges. Default: 24.</RimExodusWaves_WaveDrawRadiusTip>
+  <RimExodusWaves_SeamBandWaves>Waves on the hexagon rim</RimExodusWaves_SeamBandWaves>
+  <RimExodusWaves_SeamBandWavesTip>The 1-2 cells cut away by each map's hexagon are land for the wave layer, so the rim shows as a flat strip. This samples the neighbouring real wave surface per corner and paints those cells with it, so the rim blends into the same sea (terrain and map shape are untouched).</RimExodusWaves_SeamBandWavesTip>
   <RimExodusWaves_GroupTick>Throttled-map tick whitelist</RimExodusWaves_GroupTick>
   <RimExodusWaves_WhitelistWeather>Full-speed weather / temperature / wind</RimExodusWaves_WhitelistWeather>
   <RimExodusWaves_WhitelistWeatherTip>On ticks skipped by the throttle, run WeatherManagerTick, WeatherDeciderTick, wind and temperature: snowfall, thaw and weather on neighbouring maps no longer run N times slower.</RimExodusWaves_WhitelistWeatherTip>
@@ -24,4 +37,6 @@
   <RimExodusWaves_WhitelistWaterTip>On ticks skipped by the throttle, tick water-freezing components (Weather Reimagined's Vereisung): lakes and seas on neighbouring maps freeze at the normal rate.</RimExodusWaves_WhitelistWaterTip>
   <RimExodusWaves_DebugLog>Debug log (one line every 300 frames)</RimExodusWaves_DebugLog>
   <RimExodusWaves_DebugLogTip>Writes neighbour collection and tick-whitelist statistics to Player.log for troubleshooting.</RimExodusWaves_DebugLogTip>
+  <RimExodusWaves_DrawNeighborClouds>Cloud shadows on neighbouring maps (Dynamic Atmosphere)</RimExodusWaves_DrawNeighborClouds>
+  <RimExodusWaves_DrawNeighborCloudsTip>Dynamic Atmosphere only draws its map cloud shadow for the current map. This replays each visible neighbour's own pass, clipped to its map square, so the cloud no longer changes when you switch focus.</RimExodusWaves_DrawNeighborCloudsTip>
 </LanguageData>

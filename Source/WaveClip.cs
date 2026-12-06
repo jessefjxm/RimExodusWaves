@@ -47,7 +47,7 @@ namespace RimExodusWaves
         private static int drawnSections;
         private static int builtFrame = -1;
         private static int builtCount;
-        private const int BuildBudgetPerFrame = 2;
+        private const int BuildBudgetPerFrame = 6;
         private static bool logged;
 
         internal static bool Enabled

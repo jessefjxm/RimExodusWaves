@@ -24,10 +24,6 @@
   <RimExodusWaves_SeamRingWaves>六边形边缘也画浪</RimExodusWaves_SeamRingWaves>
   <RimExodusWaves_SeamRingWavesTip>地图被裁成六边形后，边上那 1–2 格在浪层里被当成陆地，于是沿边一条没有浪的平带。开启后浪层把这几格按海水处理（地形本身不动，六边形形状不变）。</RimExodusWaves_SeamRingWavesTip>
   <RimExodusWaves_ClipFade>波浪重叠淡出：{0} 格</RimExodusWaves_ClipFade>
-  <RimExodusWaves_FeatherWaveEdge>地图边界浪羽化（4 格 alpha 渐变）</RimExodusWaves_FeatherWaveEdge>
-  <RimExodusWaves_FeatherWaveEdgeTip>在方形地图边界把本图浪的 alpha 按到边距离淡出（4 格），把原来的硬切口变成渐变。\n\n性能 A/B：关掉后边界恢复成旧的硬切（1 格刀口），可以直接对比画面。默认：开。</RimExodusWaves_FeatherWaveEdgeTip>
-  <RimExodusWaves_WaveDrawRadius>浪绘制距离 LOD：{0} 格（0 = 关闭）</RimExodusWaves_WaveDrawRadius>
-  <RimExodusWaves_WaveDrawRadiusTip>只绘制相机周围这个半径内的浪层；越远越省。0 = 关闭（全画）。\n\n远景/拉远时浪层是最大的开销（实测关掉浪层远景从 36 → 66 fps）；把半径调到 24 后各档缩放都能稳定 60+。代价是拉远时视野边缘看不到浪（只有相机附近有）。默认：24。</RimExodusWaves_WaveDrawRadiusTip>
   <RimExodusWaves_SeamBandWaves>六边形边缘也画浪</RimExodusWaves_SeamBandWaves>
   <RimExodusWaves_SeamBandWavesTip>每张图被裁成六边形时，边缘那 1–2 格在浪层里算陆地，于是沿边一条没有浪的平带。开启后逐顶点抄取紧邻的真实浪面数据来画这几格，接缝就和同一片海连起来了（不动地形，六边形形状不变）。</RimExodusWaves_SeamBandWavesTip>
   <RimExodusWaves_GroupTick>降频地图的 tick 白名单</RimExodusWaves_GroupTick>

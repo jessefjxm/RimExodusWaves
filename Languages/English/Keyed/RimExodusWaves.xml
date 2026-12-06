@@ -24,10 +24,6 @@
   <RimExodusWaves_SeamRingWaves>Waves on the map's hexagon rim</RimExodusWaves_SeamRingWaves>
   <RimExodusWaves_SeamRingWavesTip>The 1-2 cells shaved off by the map's hexagon are treated as land by the wave layer, so the rim shows as a flat strip. This makes the wave layer treat those cells as sea (the terrain itself is untouched, so the hexagon keeps its shape).</RimExodusWaves_SeamRingWavesTip>
   <RimExodusWaves_ClipFade>Wave overlap fade: {0} cells</RimExodusWaves_ClipFade>
-  <RimExodusWaves_FeatherWaveEdge>Feather waves at map borders (4-cell alpha ramp)</RimExodusWaves_FeatherWaveEdge>
-  <RimExodusWaves_FeatherWaveEdgeTip>Fades this map's wave alpha over the last 4 cells before the square map border, turning the old hard cut into a gradient.\n\nPerformance A/B: turning it off restores the old hard cut (1-cell knife edge) so you can compare directly. Default: on.</RimExodusWaves_FeatherWaveEdgeTip>
-  <RimExodusWaves_WaveDrawRadius>Wave draw distance LOD: {0} cells (0 = off)</RimExodusWaves_WaveDrawRadius>
-  <RimExodusWaves_WaveDrawRadiusTip>Only draw wave sections within this radius around the camera; farther means cheaper. 0 = off (draw everything).\n\nOn wide zoom the wave layer is the dominant cost (measured: turning waves off at wide zoom went from 36 to 66 fps); a radius of 24 keeps every zoom at 60+. The trade-off is that when zoomed far out the wave layer disappears toward the screen edges. Default: 24.</RimExodusWaves_WaveDrawRadiusTip>
   <RimExodusWaves_SeamBandWaves>Waves on the hexagon rim</RimExodusWaves_SeamBandWaves>
   <RimExodusWaves_SeamBandWavesTip>The 1-2 cells cut away by each map's hexagon are land for the wave layer, so the rim shows as a flat strip. This samples the neighbouring real wave surface per corner and paints those cells with it, so the rim blends into the same sea (terrain and map shape are untouched).</RimExodusWaves_SeamBandWavesTip>
   <RimExodusWaves_GroupTick>Throttled-map tick whitelist</RimExodusWaves_GroupTick>

@@ -81,29 +81,14 @@ namespace RimExodusWaves
                     for (var i = 0; i < sub.verts.Count; i++)
                     {
                         var v = sub.verts[i];
-                        var c = sub.colors[i];
-                        if (c.a == 0) continue;
-
+                        var onEdge = v.x <= 0.01f || v.z <= 0.01f || v.x >= size.x - 0.01f || v.z >= size.z - 0.01f;
                         // 2026-12-05（用户实测定位）：本图六边形外的 void 格（`dontRender`）上，本图浪层**仍有几何**，
                         // 那几格本图什么都不画 → 浪画在空处、随后被邻图的水面地形盖住，看起来就是"没有浪的纯水块"；
                         // 而且 `hostWave=1` 还会让 WaveClip 把**邻图那几格的浪丢掉**。这里一并裁掉。
-                        if (IsVoid(map, v.x, v.z))
-                        {
-                            sub.colors[i] = new Color32(c.r, c.g, c.b, 0);
-                            touched++;
-                            continue;
-                        }
-
-                        // 2026-12-06：方形边界不再硬切，改成 4 格宽的 alpha 羽化。
-                        // 硬切会在接缝处留下一条"浪到这里就断"的边；羽化后宿主浪逐渐淡出，
-                        // 邻图浪从另一侧接上，过渡带里两层都半透明，视觉上是渐变而不是刀口。
-                        var dist = Mathf.Min(Mathf.Min(v.x, v.z), Mathf.Min(size.x - v.x, size.z - v.z));
-                        // dev A/B：`%TEMP%\rex-no-feather` 存在时退回旧的硬切（只削最外一圈）。
-                        var feather = (WavesCompatMod.Settings == null || WavesCompatMod.Settings.featherWaveEdge)
-                                      && !System.IO.File.Exists(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rex-no-feather"));
-                        var fade = feather ? Mathf.Clamp01(dist / 4f) : Mathf.Clamp01(dist * 100f);
-                        if (fade >= 0.999f) continue;
-                        sub.colors[i] = new Color32(c.r, c.g, c.b, (byte)Mathf.RoundToInt(c.a * fade));
+                        if (!onEdge && !IsVoid(map, v.x, v.z)) continue;
+                        var c = sub.colors[i];
+                        if (c.a == 0) continue;
+                        sub.colors[i] = new Color32(c.r, c.g, c.b, 0);
                         touched++;
                     }
 

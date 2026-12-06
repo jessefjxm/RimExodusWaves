@@ -48,6 +48,8 @@ namespace RimExodusWaves
         private static int droppedQuads;
         private static int drawnSections;
         private static int builtFrame = -1;
+        /// <summary>当前裁切中的邻图边长（格）：用于裁掉邻图**方框最外一圈**的浪。</summary>
+        private static int clippedMapSize;
         private static int builtCount;
         private const int BuildBudgetPerFrame = 6;
         private static bool logged;
@@ -99,6 +101,7 @@ namespace RimExodusWaves
             // 算覆盖掩码（2026-12-06 性能：按段批量填，不再逐格做 SectionAt/GetLayer/签名）。
             // 原实现 6 邻图 × 每个可见段 × 289 格 = 单帧两万多次反射式查询，远景下 collect 段 38ms/帧。
             var rect = section.CellRect;
+            clippedMapSize = neighbour.Size.x;
             var worldMinX = rect.minX + offset.x;
             var worldMinZ = rect.minZ + offset.z;
             var tMask = PerfProbe.Stamp();
@@ -277,6 +280,19 @@ namespace RimExodusWaves
                 var cx = (int)minX - rect.minX;
                 var cz = (int)minZ - rect.minZ;
                 if (cx < 0 || cz < 0 || cx >= Section.Size || cz >= Section.Size) continue;
+
+                // 2026-12-06：邻图**方框最外一圈**的浪不要画 —— 方框边不是真实海岸线，
+                // 邻图自己的 ShoreField 会把方框外当作陆地，沿边画一圈亮色海沫；
+                // 这圈在本图视角里就是接缝外那条"白线"（1080p 实测 ~1 格宽）。
+                // 与宿主层的 WaveEdgeTrim 同理，只是邻图这层走桥、没被 trim 到。
+                var cellX = Mathf.RoundToInt(minX);
+                var cellZ = Mathf.RoundToInt(minZ);
+                if (clippedMapSize > 2
+                    && (cellX <= 0 || cellZ <= 0 || cellX >= clippedMapSize - 1 || cellZ >= clippedMapSize - 1))
+                {
+                    droppedQuads++;
+                    continue;
+                }
 
                 // 2026-12-05：丢 quad 的地方改成**按到遮罩的距离淡出**。硬丢会在地图重叠处留下
                 // 一条"浪突然断掉"的直边（用户报的"两张图波浪诡异互相覆盖"）；渐变把这段过渡摊到

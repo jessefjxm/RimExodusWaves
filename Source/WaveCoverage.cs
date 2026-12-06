@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorldWaves;
 using Verse;
@@ -26,6 +27,20 @@ namespace RimExodusWaves
         private static readonly AccessTools.FieldRef<SectionLayer_Waves, List<LayerSubMesh>> GlowRef =
             AccessTools.FieldRefAccess<SectionLayer_Waves, List<LayerSubMesh>>("glow");
 
+        /// <summary>section → 它自己的浪层。原来每格都 `section.GetLayer(...)` 线性扫一遍图层列表，
+        /// 6 邻图 × 每段 289 格 × 每帧要扫几十万次；层对象在 section 生命周期内不变，缓存即可。</summary>
+        private static readonly ConditionalWeakTable<Section, StrongBox<SectionLayer_Waves>> LayerCache =
+            new ConditionalWeakTable<Section, StrongBox<SectionLayer_Waves>>();
+
+        private static SectionLayer_Waves LayerOf(Section section)
+        {
+            if (section == null) return null;
+            if (LayerCache.TryGetValue(section, out var box)) return box.Value;
+            var layer = section.GetLayer(typeof(SectionLayer_Waves)) as SectionLayer_Waves;
+            if (layer != null) LayerCache.Add(section, new StrongBox<SectionLayer_Waves>(layer));
+            return layer;
+        }
+
         private const int CellsPerSide = Section.Size;
 
         internal static bool Covered(Map map, IntVec3 cell)
@@ -38,7 +53,7 @@ namespace RimExodusWaves
             catch { return false; }
             if (section == null) return false;
 
-            var layer = section.GetLayer(typeof(SectionLayer_Waves)) as SectionLayer;
+            var layer = LayerOf(section);
             if (layer == null || !layer.Visible) return false;
 
             var entry = GetEntry(layer, section);
@@ -153,6 +168,68 @@ namespace RimExodusWaves
             var v = verts[index];
             if (v.x < x) x = v.x;
             if (v.z < z) z = v.z;
+        }
+
+        /// <summary>
+        /// 把「世界矩形(17×17，worldMinX/Z 起)里哪些格被这张图的浪面画过」一次性填进 <paramref name="mask"/>。
+        ///
+        /// 2026-12-06 性能：<see cref="Covered"/> 是逐格接口（每格一次 SectionAt + 层查找 + 签名），
+        /// 6 邻图可见时单帧要调用几万次。这里改成按 section 批量填：每段只做 1–4 次 section/层查找，
+        /// 剩下全是数组下标，把每段 289 格的覆盖计算从 ~0.3ms 压到微秒级。
+        ///
+        /// mask 的布局与 <see cref="SectionLayer_Waves"/> 段的 CellRect 对齐：
+        /// index = (worldX - worldMinX) + (worldZ - worldMinZ) * Section.Size。
+        /// </summary>
+        internal static void FillCoverage(Map map, IntVec3 offset, int worldMinX, int worldMinZ, bool[] mask)
+        {
+            if (map == null || map.Disposed || mask == null) return;
+            var localMinX = worldMinX - offset.x;
+            var localMinZ = worldMinZ - offset.z;
+            var localMaxX = localMinX + Section.Size - 1;
+            var localMaxZ = localMinZ + Section.Size - 1;
+            if (localMaxX < 0 || localMaxZ < 0 || localMinX >= map.Size.x || localMinZ >= map.Size.z) return;
+
+            var x0 = Math.Max(0, localMinX);
+            var x1 = Math.Min(map.Size.x - 1, localMaxX);
+            var z0 = Math.Max(0, localMinZ);
+            var z1 = Math.Min(map.Size.z - 1, localMaxZ);
+            var secSize = Section.Size;
+            var sx0 = x0 / secSize;
+            var sx1 = x1 / secSize;
+            var sz0 = z0 / secSize;
+            var sz1 = z1 / secSize;
+
+            for (var sz = sz0; sz <= sz1; sz++)
+            {
+                for (var sx = sx0; sx <= sx1; sx++)
+                {
+                    Section section;
+                    try { section = map.mapDrawer.SectionAt(new IntVec3(sx * secSize, 0, sz * secSize)); }
+                    catch { continue; }
+                    if (section == null) continue;
+
+                    var layer = LayerOf(section);
+                    if (layer == null || !layer.Visible) continue;
+
+                    var cells = GetEntry(layer, section).Cells;
+                    var rect = section.CellRect;
+                    var cx0 = Math.Max(x0, rect.minX);
+                    var cx1 = Math.Min(x1, rect.maxX);
+                    var cz0 = Math.Max(z0, rect.minZ);
+                    var cz1 = Math.Min(z1, rect.maxZ);
+                    for (var z = cz0; z <= cz1; z++)
+                    {
+                        var cellRow = (z - rect.minZ) * secSize - rect.minX;
+                        var maskRow = (z + offset.z - worldMinZ) * Section.Size + (offset.x - worldMinX);
+                        for (var x = cx0; x <= cx1; x++)
+                        {
+                            var mi = maskRow + x;
+                            if (mask[mi]) continue;
+                            if (cells[cellRow + x]) mask[mi] = true;
+                        }
+                    }
+                }
+            }
         }
 
         internal static void Clear()

@@ -34,6 +34,8 @@ namespace RimExodusWaves
             public Mesh Mesh;
             public int SubSignature;
             public int MaskHash;
+            /// <summary>2026-12-06：建网格时一并建好的绘制命令（mesh/材质/矩阵都不变，只有 sequence 每帧更新）。</summary>
+            public object Command;
         }
 
         private static readonly List<DrawnNeighbour> Earlier = new List<DrawnNeighbour>();
@@ -94,35 +96,32 @@ namespace RimExodusWaves
             // 否则邻图与邻图之间的重叠永远裁不掉（v1.6.0 的另一个漏洞）。
             MarkDrawn(neighbour, offset);
 
-            // 逐格算覆盖掩码。
+            // 算覆盖掩码（2026-12-06 性能：按段批量填，不再逐格做 SectionAt/GetLayer/签名）。
+            // 原实现 6 邻图 × 每个可见段 × 289 格 = 单帧两万多次反射式查询，远景下 collect 段 38ms/帧。
             var rect = section.CellRect;
-            var coveredCount = 0;
-            for (var z = rect.minZ; z <= rect.maxZ; z++)
+            var worldMinX = rect.minX + offset.x;
+            var worldMinZ = rect.minZ + offset.z;
+            var tMask = PerfProbe.Stamp();
+            for (var i = 0; i < Mask.Length; i++) Mask[i] = false;
+            WaveCoverage.FillCoverage(host, IntVec3.Zero, worldMinX, worldMinZ, Mask);
+            for (var i = 0; i < Earlier.Count; i++)
             {
-                for (var x = rect.minX; x <= rect.maxX; x++)
-                {
-                    var world = new IntVec3(x + offset.x, 0, z + offset.z);
-                    var covered = WaveCoverage.Covered(host, world);
-                    if (!covered)
-                    {
-                        for (var i = 0; i < Earlier.Count; i++)
-                        {
-                            var prev = Earlier[i];
-                            if (prev.Map == neighbour && prev.Offset == offset) continue;   // 自己不能当自己的遮罩
-                            if (WorldIn(prev.Map, world) && WaveCoverage.Covered(prev.Map, world - prev.Offset))
-                            {
-                                covered = true;
-                                break;
-                            }
-                        }
-                    }
-                    var index = (z - rect.minZ) * Section.Size + (x - rect.minX);
-                    Mask[index] = covered;
-                    if (covered) coveredCount++;
-                }
+                var prev = Earlier[i];
+                if (prev.Map == neighbour && prev.Offset == offset) continue;   // 自己不能当自己的遮罩
+                WaveCoverage.FillCoverage(prev.Map, prev.Offset, worldMinX, worldMinZ, Mask);
             }
 
-            var cells = (rect.maxX - rect.minX + 1) * (rect.maxZ - rect.minZ + 1);
+            var width = rect.maxX - rect.minX + 1;
+            var height = rect.maxZ - rect.minZ + 1;
+            var cells = width * height;
+            var coveredCount = 0;
+            for (var z = 0; z < height; z++)
+            for (var x = 0; x < width; x++)
+            {
+                if (Mask[z * Section.Size + x]) coveredCount++;
+            }
+            PerfProbe.Add("clipMask", tMask);
+
             if (coveredCount == 0) return false;            // 没有任何重叠：交给普通路径
             if (coveredCount >= cells) return true;         // 整段都被覆盖：不用画
 
@@ -145,22 +144,41 @@ namespace RimExodusWaves
 
                 var key = ((long)RuntimeHelpers.GetHashCode(sub) << 32) ^ (uint)maskHash;
                 var subSig = SubSignature(sub);
-                Mesh mesh;
-                if (Cache.TryGetValue(key, out var cached) && cached.Mesh != null && cached.SubSignature == subSig)
+                CachedMesh entry;
+                var hit = Cache.TryGetValue(key, out entry) && entry.SubSignature == subSig;
+                if (hit)
                 {
-                    mesh = cached.Mesh;
+                    // 2026-12-06：整段都被裁掉（mesh 为空）的结果也要缓存。原来空结果不写缓存，
+                    // 于是这些段**每帧重建一次**（远景 100+ 段/帧、clipBuild 10ms/s 的空转），
+                    // 而且不占预算时会把 section 反复拉回普通路径。
+                    if (entry.Mesh == null) continue;
                 }
                 else
                 {
                     if (builtCount >= BuildBudgetPerFrame) return false;   // 本帧预算用完：交给普通路径，下帧再建
-                    mesh = BuildClippedMesh(sub, rect);
-                    if (mesh != null) builtCount++;
-                    if (mesh == null) { Cache.Remove(key); continue; }
-                    if (cached != null) DestroyMesh(cached.Mesh);
+                    var tBuild = PerfProbe.Stamp();
+                    var mesh = BuildClippedMesh(sub, rect);
+                    PerfProbe.Add("clipBuild", tBuild);
+                    builtCount++;
+                    if (mesh == null)
+                    {
+                        if (entry != null) DestroyMesh(entry.Mesh);
+                        Cache[key] = new CachedMesh { Mesh = null, SubSignature = subSig, MaskHash = maskHash };
+                        continue;
+                    }
+                    if (entry != null) DestroyMesh(entry.Mesh);
                     if (Cache.Count > 3000) { ClearCache(); Cache.Clear(); }
-                    Cache[key] = new CachedMesh { Mesh = mesh, SubSignature = subSig, MaskHash = maskHash };
+                    entry = new CachedMesh { Mesh = mesh, SubSignature = subSig, MaskHash = maskHash };
+                    Cache[key] = entry;
                 }
-                Submit(renderer, mesh, sub.material, matrix, sub.renderLayer);
+
+                // 2026-12-06：命令实例随网格缓存。原实现每帧每段每个子网格都 Activator.CreateInstance +
+                // 5 次反射写字段，远景 60+ 段时是 collect 段里仅次于覆盖计算的固定开销。
+                var tSubmit = PerfProbe.Stamp();
+                if (entry.Command == null)
+                    entry.Command = CreateCommand(entry.Mesh, sub.material, sub.material.renderQueue, sub.renderLayer, matrix);
+                AddCommand(renderer, entry.Command);
+                PerfProbe.Add("clipSubmit", tSubmit);
                 drawnSections++;
             }
 
@@ -370,13 +388,19 @@ namespace RimExodusWaves
         /// <summary>建一个绘制命令实例（世界坐标几何，矩阵用单位阵）。给 `VoidRingWater` 复用。</summary>
         internal static object CreateCommand(Mesh mesh, Material material, int renderQueue, int renderLayer)
         {
+            return CreateCommand(mesh, material, renderQueue, renderLayer, Matrix4x4.identity);
+        }
+
+        /// <summary>同上，矩阵可指定（裁切网格按邻图平移矩阵绘制）。</summary>
+        internal static object CreateCommand(Mesh mesh, Material material, int renderQueue, int renderLayer, Matrix4x4 matrix)
+        {
             if (!EnsureInit()) return null;
             try
             {
                 var command = Activator.CreateInstance(commandType);
                 meshField.SetValue(command, mesh);
                 materialField.SetValue(command, material);
-                matrixField.SetValue(command, Matrix4x4.identity);
+                matrixField.SetValue(command, matrix);
                 renderQueueField.SetValue(command, renderQueue);
                 renderLayerField.SetValue(command, renderLayer);
                 return command;

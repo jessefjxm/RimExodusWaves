@@ -275,6 +275,7 @@ namespace RimExodusWaves
             var snowRefreshed = 0;
             var snowCollected = 0;
             var drawn = 0;
+            var tLoop = PerfProbe.Stamp();
             for (var sx = 0; sx < sections.GetLength(0); sx++)
             {
                 for (var sz = 0; sz < sections.GetLength(1); sz++)
@@ -283,8 +284,14 @@ namespace RimExodusWaves
                     if (section == null) continue;
                     if (!view.Overlaps(section.Bounds)) continue;
 
-                    if (wantWaves) drawn += CollectWaves(renderer, neighbour, offsetInt, section, matrix, shoreVersion, glowing);
+                    if (wantWaves)
+                    {
+                        var tWave = PerfProbe.Stamp();
+                        drawn += CollectWaves(renderer, neighbour, offsetInt, section, matrix, shoreVersion, glowing);
+                        PerfProbe.Add("waveCall", tWave);
+                    }
 
+                    var tLayers = PerfProbe.Stamp();
                     for (var i = 0; i < SubmeshLayerTypes.Count; i++)
                     {
                         var type = SubmeshLayerTypes[i];
@@ -298,15 +305,31 @@ namespace RimExodusWaves
                             SnowCount(neighbour.uniqueID, 1);
                             // v1.7.2：直接强制重建“没有可见雪”的雪层，由 SnowMirrorPatch 在 Regenerate 里
                             // 临时写入宿主雪深。旧的 RefreshSnow 有预算/节流，部分邻图（如 map 6）永远轮不到。
+                            //
+                            // 2026-12-06 性能：补上**每段节流**。没有雪/雪很薄的段 HasVisibleSubmesh 恒为 false，
+                            // 原实现会每帧重建（预算只限制“每邻图 32 段”，夏天地图里 6 邻图 × 32 段/帧空转，
+                            // 每帧几十次 Regenerate）。120 帧一次足够（雪出现后 2 秒内可见）。
                             if (host != null && !HasVisibleSubmesh(layer) && snowBudget > 0)
                             {
-                                snowBudget--;
-                                try { layer.Regenerate(); snowRefreshed++; SnowCount(neighbour.uniqueID, 2); }
-                                catch { }
+                                var state = SnowStates.GetValue(layer, _ => new SnowState());
+                                if (Time.frameCount - state.LastFrame >= SnowRefreshFrames)
+                                {
+                                    state.LastFrame = Time.frameCount;
+                                    snowBudget--;
+                                    var tSnow = PerfProbe.Stamp();
+                                    try { layer.Regenerate(); snowRefreshed++; SnowCount(neighbour.uniqueID, 2); }
+                                    catch { }
+                                    PerfProbe.Add("snowRegen", tSnow);
+                                }
                             }
                             if (HasVisibleSubmesh(layer)) { snowCollected++; SnowCount(neighbour.uniqueID, 3); }
                         }
-                        else if (layer.Dirty && TakeRebuild()) layer.Regenerate();
+                        else if (layer.Dirty && TakeRebuild())
+                        {
+                            var tRegen = PerfProbe.Stamp();
+                            layer.Regenerate();
+                            PerfProbe.Add("layerRegen", tRegen);
+                        }
 
                         // 雪层走 DrawLayer 捕获（与 WR 阴影同一条路）：CollectLayer 的 renderQueue 排序
                         // 会把雪排在邻图地形之前/同层，实际被地形盖住；DrawLayer 捕获走 framework 命令，
@@ -325,6 +348,7 @@ namespace RimExodusWaves
 
                         if (CollectLayer(renderer, section, layer, drawMatrix)) drawn++;
                     }
+                    PerfProbe.Add("layerSync", tLayers);
 
                     if (collector != null && wantShadows)
                     {
@@ -337,6 +361,7 @@ namespace RimExodusWaves
                     }
                 }
             }
+            PerfProbe.Add("collectLoop", tLoop);
 
             if (Time.frameCount - snowDiagFrame > 300)
             {
@@ -412,7 +437,12 @@ namespace RimExodusWaves
             if (layer.Dirty || (shoreVersion >= 0 && FieldVersionRef != null && FieldVersionRef(layer) != shoreVersion))
             {
                 // 与 Waves 自己的 DrawLayer 同款节流：每帧最多重建 3 个 section 的浪面。
-                if (TakeRebuild()) layer.Regenerate();
+                if (TakeRebuild())
+                {
+                    var tRegen = PerfProbe.Stamp();
+                    layer.Regenerate();
+                    PerfProbe.Add("waveRegen", tRegen);
+                }
             }
 
             var glow = GlowRef == null ? null : GlowRef(layer);
@@ -656,9 +686,15 @@ namespace RimExodusWaves
             return rebuilds++ < 3;
         }
 
+        private static int frameUpdateFrame = -1;
+
         private static void FrameUpdate()
         {
             if (FrameUpdateMethod == null) return;
+            // 2026-12-06：这个方法按邻图调用（6 个邻图 = 每帧 6 次反射 Invoke + 6 次 new object[]），
+            // 但它更新的是**宿主地图**的浪材质，每帧一次就够。
+            if (frameUpdateFrame == Time.frameCount) return;
+            frameUpdateFrame = Time.frameCount;
             var host = Find.CurrentMap;
             if (host == null) return;
             try { FrameUpdateMethod.Invoke(null, new object[] { host }); }

@@ -66,9 +66,13 @@ namespace RimExodusWaves
             depth++;
             try
             {
-                if (!TryMapCovering(map, x, z, out var neighbour, out var localX, out var localZ)) return false;
-                if (neighbour == null || neighbour.Disposed) return false;
-                if (IncrementalMapGenerator.IsGenerating(neighbour)) return false;
+                if (!TryMapCovering(map, x, z, out var neighbour, out var localX, out var localZ))
+                    return AskNearestEdge(map, x, z, out cell);
+
+                if (neighbour == null || neighbour.Disposed)
+                    return AskNearestEdge(map, x, z, out cell);
+                if (IncrementalMapGenerator.IsGenerating(neighbour))
+                    return AskNearestEdge(map, x, z, out cell);
 
                 var shore = WavesApi.Shore(neighbour);
                 if (!shore.IsValid) return false;
@@ -98,6 +102,64 @@ namespace RimExodusWaves
             {
                 depth--;
             }
+        }
+
+        /// <summary>
+        /// 最后兜底：**没有任何地图覆盖**这一格时，按最近的地图边缘格回答。
+        ///
+        /// 返回 false 的语义是"图外是远离海的干燥陆地"——Waves 会据此在地图边缘收出海岸（浪线收掉、假泡沫），
+        /// 而 RimExodus 的图外通常还是同一片连续的海（邻图方框之间的投影缝只有几格宽）。于是这里改成：
+        /// 边缘格是水 → 报"更靠外的深水海面"，让浪面在图边自然延续；边缘格是陆地 → 维持原来的不回答。
+        /// 只在"谁都没覆盖"时进入，正常接缝仍由 <see cref="TryMapCovering"/> 用邻图自己的距离场回答。
+        /// </summary>
+        private static bool AskNearestEdge(Map map, int x, int z, out ShoreCell cell)
+        {
+            cell = default;
+            if (!TryNearestEdgeCell(map, x, z, out var edgeX, out var edgeZ, out var steps)) return false;
+
+            var shore = WavesApi.Shore(map);
+            if (!shore.IsValid) return false;
+
+            var terrain = map.terrainGrid.TerrainAt(new IntVec3(edgeX, 0, edgeZ));
+            if (terrain == null || !terrain.IsWater) return false;
+
+            var distance = shore.Distance(new IntVec3(edgeX, 0, edgeZ)) + steps;
+            cell = new ShoreCell(
+                distance: distance,
+                strength: shore.Strength(edgeX, edgeZ),
+                reach: 1f,
+                calmDistance: distance,
+                covered: false,
+                frozen: false,
+                blocked: false,
+                clearance: 64f);
+            CountAsk(map, true);
+            return true;
+        }
+
+        /// <summary>(x,z) 外面最近的、属于 map 的格子（切比雪夫环，半径 ≤8，够覆盖投影缝的宽度）。</summary>
+        private static bool TryNearestEdgeCell(Map map, int x, int z, out int edgeX, out int edgeZ, out int steps)
+        {
+            edgeX = edgeZ = x;
+            steps = 0;
+            var size = map.Size;
+            for (var r = 1; r <= 8; r++)
+            {
+                for (var dx = -r; dx <= r; dx++)
+                for (var dz = -r; dz <= r; dz++)
+                {
+                    if (Math.Abs(dx) != r && Math.Abs(dz) != r) continue;
+                    var cx = x + dx;
+                    var cz = z + dz;
+                    if (cx < 0 || cz < 0 || cx >= size.x || cz >= size.z) continue;
+                    edgeX = cx;
+                    edgeZ = cz;
+                    steps = r;
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool TryMapCovering(Map host, int x, int z, out Map neighbour, out int localX, out int localZ)

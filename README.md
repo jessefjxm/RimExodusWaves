@@ -28,7 +28,7 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 | 波浪只出现在当前地图，过缝就停 | `SectionLayer_Waves` 不在邻图合成白名单 | 把邻图的浪面层补进同一个合成（带平移矩阵、renderQueue 排序） |
 | 地图边界处浪线按"岸边"收掉 | Waves 的岸线距离场只在图内算，图外默认"干燥陆地" | `WavesApi.AddShoreBeyondMap`：图外每一格按邻居偏移找回真正覆盖它的邻图，问真实的距离/强度/遮挡；**休眠邻图也回答**（`MapParent_SeamlessTile.neighbors` / `SeamlessTileManager.neighbors`） |
 | 河流 / 湖泊在缝另一侧消失 | `RimWorldRivers.SectionLayer_Rivers` 不在白名单 | 按类型名补收（装了 Living Waters 才生效） |
-| 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②**邻居地图不被天气 tick，`snowGrid` 是 0** | 补层 + **临时镜像雪深**：把宿主图对应格的雪深写进邻图 `snowGrid`，重建雪层后原样还原（不改存档、无副作用） |
+| 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②邻图被降频时 `snowGrid` 可能一直是 0（**全速 tick 已归 Borderless**） | 补层 + **临时镜像雪深**：把宿主图对应格的雪深写进邻图 `snowGrid`，重建雪层后原样还原（不改存档、无副作用） |
 | 雪檐 / 树上的雪在邻居上没有 | `SnowOnTrees.TraufenSchicht` 不在白名单 | 按类型名补收（装了 Weather Reimagined 才生效） |
 | WR 阴影不画在邻居上 | `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（Graphics.DrawMesh），不在子网格里 | 用 `MapDrawCapture` 捕获绘制、乘邻图平移矩阵后交给主 mod 的 framework 命令队列 |
 
@@ -116,21 +116,12 @@ RimExodus 的六边形世界里相邻地图不是边贴边，而是**大面积�
 
 设置项「波浪 / 河流 UV 用世界坐标」可关掉做 A/B。
 
-## 三·五、降频地图的 tick 白名单（2026-12）
+## 三·五、降频地图的 tick 白名单（2026-12-13 迁往 Borderless）
 
-RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 倍慢）。天气/积雪/结冰需要持续模拟，
-一慢就出现"当前地图有雪/冰，邻图没有"。
-
-本包在 `Map.MapPreTick` / `Map.MapPostTick` 上挂 **Postfix**（Harmony 里 prefix 返回 false 跳过原方法时
-postfix 仍会执行），当这一 tick 确实被降频跳过时（主 mod 的 `SeamlessTickThrottle` 或 framework 的
-`MapTickRates.AllowsMap`；0% 凝固与休眠图不动），只补跑白名单：
-
-- **PreTick**：`WindManagerTick` + `MapTemperatureTick`（结冰/融雪依赖温度）
-- **PostTick**：`WeatherManagerTick` + `WeatherDeciderTick`
-  + **`SteadyEnvironmentEffectsTick`**（降雪/融雪的真正落点：按 `SnowRate`/温度逐格 `AddDepth`）
-  + 水面结冰组件（`MapComponent` 名字含 `Vereisung` / `Freeze` / `Eis` / `Ice`，如 Weather Reimagined 的 `Vereisung`）
-
-其余图级系统（powerNet / 野生生成 / 事件）仍按降频节奏。两个开关：「天气/温度/风全速」「水面结冰全速」。
+RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 倍慢），天气/积雪/结冰需要持续模拟，
+一慢就出现"当前地图有雪/冰，邻图没有"。这属于**模拟层**、不是本包负责的视觉层，所以修正已整体迁到
+**RimExodus Borderless**（`Source/TickWhitelist.cs`）：本包不再挂 `Map.MapPreTick` / `Map.MapPostTick`，
+只保留雪层/结冰的**绘制**。装 Borderless 即恢复全速天气/雪/结冰。
 
 ## 四、设置
 
@@ -143,8 +134,6 @@ postfix 仍会执行），当这一 tick 确实被降频跳过时（主 mod 的 
 | 邻图雪檐（WR） | 开 | `SnowOnTrees.TraufenSchicht` |
 | 邻图阴影（WR） | 开 | `SchattenSchicht` / `LiveSchatten` 的 DrawLayer 捕获 |
 | 图外岸线由邻图回答（Waves） | 开 | beyond-map 提供者，休眠邻图也回答 |
-| 天气/温度/风 全速 tick | 开 | 降频跳过的 tick 补跑天气与 `SteadyEnvironmentEffectsTick` |
-| 水面结冰 全速 tick | 开 | 降频跳过的 tick 补跑结冰组件（WR `Vereisung`） |
 | 诊断日志 | 关 | 每 300 帧一条统计（注意：Waylith 的日志文件只落 WARN/ERROR，`Log.Message` 要在游戏内日志窗口看） |
 
 ## 五、已验证 / 限制（2026-12-02 实机）
@@ -158,8 +147,9 @@ postfix 仍会执行），当这一 tick 确实被降频跳过时（主 mod 的 
 
 **限制（重要）**
 
-1. **邻居地图不被天气 tick，`snowGrid` 是 0**：这是"冬天只有当前图有雪"的根。
-   本包 v1.2 用**临时镜像**解决：重建邻图某个 section 的雪层之前，把宿主图对应格（按 `offset` 对齐）
+1. **邻图可能没有自己的雪数据（`snowGrid` 是 0）**：RimExodus 降频会让邻居的天气/积雪慢 N 倍，
+   全速 tick 已归 **Borderless**（`Source/TickWhitelist.cs`）；本包只负责"有雪就画出来"。
+   2026-12-02 实测降频下邻图 `snowGrid` 全 0，所以本包 v1.2 用**临时镜像**兜底：重建邻图某个 section 的雪层之前，把宿主图对应格（按 `offset` 对齐）
    的雪深临时写进邻图 `snowGrid`，`Regenerate()` 之后**原样还原**——不改存档、不留副作用；
    每个 section 最多每 120 帧重建一次，每帧最多 8 个 section。邻图自己有真实雪（`TotalDepth > 0.5`）时不镜像。
 2. **天气（下雨/下雪/雾）是 `SkyOverlay`**：`CameraDriver.Update → Find.CurrentMap.weatherManager.DrawAllWeather()`，
@@ -186,5 +176,6 @@ Makes per-map visual layers of neighbouring maps visible through RimExodus's nei
 waves (RimWorld: Waves), rivers (Living Waters), snow (vanilla) and snow eaves (Weather Reimagined),
 plus a WavesApi.AddShoreBeyondMap provider that answers "what is beyond the map edge" from the
 neighbouring map's own shore field (live or dormant). Weather SkyOverlays (rain/snowfall/fog) remain
-current-map-only by engine design; neighbour maps are not weather-ticked, so their snowGrid is zero
-and no layer collection can invent snow.
+current-map-only by engine design. The throttled-map tick whitelist that keeps neighbour weather, snowfall
+and lake ice running now lives in RimExodus Borderless; without real snow data this pack only mirrors the
+host map's depth for rendering.

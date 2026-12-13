@@ -15,8 +15,8 @@ namespace RimExodusWaves
     ///   于是只画当前地图，地图边界处一刀切。
     ///
     /// 另外（2026-12）处理“降频地图”：RimExodus 把可见邻图降到 N% tick 后，天气/积雪/结冰这些需要
-    /// 持续模拟的东西会慢 N 倍。本包给它们开一条 **tick 白名单**：被降频跳过的 tick 里，只补跑
-    /// 天气、温度、风、以及水面结冰组件（见 TickWhitelist）。
+    /// 持续模拟的东西会慢 N 倍。该问题的修正（tick 白名单）已在 **2026-12-13 迁往 RimExodus Borderless**
+    /// ——邻图 tick 属于模拟层，不是视觉层，归 Borderless；本包只负责把邻图已有的雪/冰画出来。
     ///
     /// 每个功能一个开关，便于逐项 A/B（判断某个效果是兼容层还是原版行为）。
     /// </summary>
@@ -64,8 +64,6 @@ namespace RimExodusWaves
                 + " shadows=" + Settings.drawNeighborShadows
                 + " clouds=" + Settings.drawNeighborClouds
                 + " shore=" + Settings.shoreBeyond
-                + " tickWeather=" + Settings.whitelistWeather
-                + " tickWater=" + Settings.whitelistWater
                 + " wavesApi=" + SafeApiVersion());
         }
 
@@ -105,13 +103,6 @@ namespace RimExodusWaves
                 "RimExodusWaves_WaveInVoidTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_HideVoidShadow".Translate(), ref Settings.hideVoidShadow,
                 "RimExodusWaves_HideVoidShadowTip".Translate());
-
-            listing.GapLine();
-            listing.Label("RimExodusWaves_GroupTick".Translate());
-            listing.CheckboxLabeled("RimExodusWaves_WhitelistWeather".Translate(), ref Settings.whitelistWeather,
-                "RimExodusWaves_WhitelistWeatherTip".Translate());
-            listing.CheckboxLabeled("RimExodusWaves_WhitelistWater".Translate(), ref Settings.whitelistWater,
-                "RimExodusWaves_WhitelistWaterTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -181,10 +172,6 @@ namespace RimExodusWaves
         public bool worldSpaceWaveUv = true;
         public bool clipWaveOverlap = true;
 
-        // 降频地图的 tick 白名单
-        public bool whitelistWeather = true;
-        public bool whitelistWater = true;
-
         public bool debugLog = false;
 
         public override void ExposeData()
@@ -212,8 +199,6 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref trimWaveAtMapEdge, "trimWaveAtMapEdge", true);
             Scribe_Values.Look(ref worldSpaceWaveUv, "worldSpaceWaveUv", true);
             Scribe_Values.Look(ref clipWaveOverlap, "clipWaveOverlap", true);
-            Scribe_Values.Look(ref whitelistWeather, "whitelistWeather", true);
-            Scribe_Values.Look(ref whitelistWater, "whitelistWater", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             base.ExposeData();
         }

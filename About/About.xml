@@ -48,7 +48,7 @@ Layers collected when the owning mod is installed:
 - Weather Reimagined - SnowOnTrees.TraufenSchicht (snow on eaves)
 - Weather Reimagined - LivingWeather.SchattenSchicht / LiveSchatten (shadows; captured through MapDrawCapture)
 
-Neighbouring maps are not weather-ticked, so their snowGrid is always zero. For snow the mod temporarily mirrors the host map's snow depth into the neighbour's grid (matched by the map offset), rebuilds that section's snow layer, and restores the neighbour's data immediately - no save data is changed. Neighbours that already have real snow are left alone.
+Neighbouring maps can have no snow of their own (RimExodus throttles their ticks; when RimExodus Borderless is installed, its tick whitelist keeps their weather and snowfall running, and that fix now lives there). For rendering, this mod temporarily mirrors the host map's snow depth into the neighbour's grid (matched by the map offset), rebuilds that section's snow layer, and restores the neighbour's data immediately - no save data is changed. Neighbours that already have real snow are left alone.
 
 For Waves it also registers a WavesApi.AddShoreBeyondMap provider, so "what is beyond the map edge" is answered from the neighbouring map's real shore field (live or dormant), instead of the default dry land - that is what removes the fake coastline/foam line along map edges.
 
@@ -56,9 +56,7 @@ Overlap clipping (1.7.0): neighbouring maps in RimExodus overlap by 30-220 cells
 
 Wave/river seam lines: RimWorld: Waves and Living Waters build their wave/river UVs from each map's LOCAL coordinates, so the crest/foam pattern jumps at a map border and draws a thin white line across the sea or river. This mod shifts those UVs by each map's world origin (RimExodus tileOrigin), so neighbouring maps sample the same world-space texture and the water runs on seamlessly. Can be switched off for A/B.
 
-Throttled maps (RimExodus's tick percentage) get a tick whitelist: on ticks the throttle skips, this mod still runs weather (WeatherManagerTick, WeatherDeciderTick), snowfall and thaw (SteadyEnvironmentEffectsTick), temperature and wind, plus water-freezing components (Weather Reimagined's Vereisung). Snowfall and lake ice therefore keep pace on neighbouring maps instead of running N times slower.
-
-Every feature has its own setting switch, so you can tell whether an effect comes from this mod or from vanilla: neighbour waves / rivers / snow / eaves / shadows / shore-beyond, plus the weather and water-freezing tick whitelists.
+Every feature has its own setting switch, so you can tell whether an effect comes from this mod or from vanilla: neighbour waves / rivers / snow / eaves / shadows / shore-beyond.
 
 Not covered, by engine design: weather SkyOverlays (rain, snowfall, fog). CameraDriver.Update asks only Find.CurrentMap's weatherManager to draw them, so rain/snow particles belong to the current map's sky and are not drawn per neighbouring map.
 

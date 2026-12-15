@@ -21,7 +21,11 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 > 一句话：RimExodus 让**地图**连起来；本包让**地图上的视觉层**也连起来（native 下由原生逐图渲染承接）。
 
 **依赖**：Harmony → RimExodus Framework → RimExodus — Seamless World → RimWorld: Waves → 本包（`RimExodus.WavesCompat`）。
-可选：Living Waters（河流）、Weather Reimagined（雪檐）。**支持** 1.7。
+可选：Living Waters（河流）、Weather Reimagined（雪檐/阴影/天气）、Dynamic Atmosphere（云影）、FogColorChanger（岩石雾色性能热修）。**支持** 1.7。
+
+> **本包同时是 RimExodus 对外部模组兼容的统一承载**：Waves / Living Waters / Weather Reimagined / Dynamic Atmosphere
+> 的邻图与多图视觉兼容，以及从独立 `local.FogColorChangerHotfix` 合并进来的 FogColorChanger 性能热修，均由
+> `RimExodus.WavesCompat` 一个 Harmony owner 负责（保持 packageId `RimExodus.WavesCompat` 不变）。
 
 - **源码仓库**：<https://github.com/jessefjxm/RimExodusWaves>
 - **Steam 创意工坊**：<https://steamcommunity.com/sharedfiles/filedetails/?id=3848620944>
@@ -39,6 +43,7 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 | 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②邻图被降频时 `snowGrid` 可能一直是 0（**全速 tick 已归 Borderless**） | 补层 + **临时镜像雪深**：把宿主图对应格的雪深写进邻图 `snowGrid`，重建雪层后原样还原（不改存档、无副作用） |
 | 雪檐 / 树上的雪在邻居上没有 | `SnowOnTrees.TraufenSchicht` 不在白名单 | 按类型名补收（装了 Weather Reimagined 才生效） |
 | WR 阴影不画在邻居上 | `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（Graphics.DrawMesh），不在子网格里 | 用 `MapDrawCapture` 捕获绘制、乘邻图平移矩阵后交给主 mod 的 framework 命令队列 |
+| `FogColorChanger` 在最大缩放多图时掉到 ~29fps | native scope 下每张可见图都调 `LocalRockFog.Update`，单静态 `lastMap` 把多图交替误判为换图 → 每帧清缓存重扫全图 | `FogColorCompat`（`fogColorHotfix`，默认开，native-only）：已见图再次轮到时先对齐 `lastMap`；`Invalidate` 清 Seen；独立 `local.FogColorChangerHotfix` 并入本包并退役 |
 
 ---
 
@@ -151,6 +156,9 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | void 当海（`voidAsSea`） | 开 | 岸线场把「最近实例地形是海」的 void 当海，去掉六边形边假海岸（native 下仍生效） |
 | 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效） |
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
+| DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
+| WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
+| FogColorChanger 性能热修（`fogColorHotfix`） | 开 | 外部模组兼容：对齐 `LocalRockFog.lastMap`，消除多图交替每帧重扫；仅 native 且 FogColorChanger 已装时生效；原 `local.FogColorChangerHotfix` 已并入本包并退役 |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
@@ -183,16 +191,19 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 4. WR 的 `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（直接 `Graphics.DrawMesh`），
    子网格收集不到；要支持得单独绘制。
 
-## 五·五、天气模组兼容：DA 云影全局化 / WR native 多图（默认开启）
+## 五·五、外部模组兼容：DA 云影 / WR native 多图 / FogColorChanger 热修（默认开启）
 
-两项都是 **native 邻图渲染**（`nativeNeighborRendering=true`）下的渲染层兼容，不改 DA / WR 源码、不写存档；
-没有安装对应模组、native 关闭或 DA/WR 自己的相关开关关闭时**自动零行为**。
-**默认开启**（`daGlobalCloud=true` / `wrNativeMultiMap=true`；旧 Config 无这两个节点时按 `true` 读取），
-可在设置页关闭恢复旧行为，或临时使用 `%TEMP%` 门控做 A/B/回退。
+WavesCompat 是 **RimExodus 对外部模组兼容的统一承载**：除上方 Waves / Living Waters 的浪与河流兼容外，
+还负责 Dynamic Atmosphere（云影全局化）、Weather Reimagined（native 多图 B1+B2）与 FogColorChanger（性能热修）。
+三项都是 **native 邻图渲染**（`nativeNeighborRendering=true`）下的兼容，不改外部模组源码、不写存档；
+没有安装对应模组、native 关闭或对应开关关闭时**自动零行为**。
+**默认开启**（`daGlobalCloud=true` / `wrNativeMultiMap=true` / `fogColorHotfix=true`；旧 Config 无这些节点时按 `true` 读取），
+可在设置页关闭恢复旧行为；DA/WR 另可用 `%TEMP%` 门控做 A/B/回退。
 **绑定时机**：为了不在 Mod 构造期 / AssetBundle 加载完成前触发 DA_Shaders 等 `StaticConstructorOnStartup`
-静态构造，`WavesCompatMod` 构造期只挂一个轻量 bootstrap；所有 DA/WR 类型解析、静态字段绑定与 dev 探针安装
-延后到首次 `Game.UpdatePlay`（Priority.First，已在所有 Mod 构造与 StaticConstructorOnStartup 之后、首张图
-绘制之前）执行；重复调用幂等，DA/WR 缺失时保留未安装状态并按 120 帧节流安全重试。
+静态构造，`WavesCompatMod` 构造期只挂一个轻量 bootstrap；所有 DA/WR/FogColorChanger 类型解析、静态字段绑定与
+dev 探针安装延后到首次 `Game.UpdatePlay`（Priority.First，已在所有 Mod 构造与 StaticConstructorOnStartup 之后、
+首张图绘制之前）执行；重复调用幂等，DA/WR 缺失时保留未安装状态并按 120 帧节流安全重试（FogColorChanger 缺失
+只 log 一次并 inactive）。
 
 ### DA 云影全局化（`daGlobalCloud`）
 
@@ -244,13 +255,33 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
   - 树/灌木/物品/檐雪读取各图真实 `snowGrid` 的数据层差异；DA 坐标分支 L 不设为默认；DA `mapFieldTexture=false` /
     `mapCloudShadows=false` 时让位 DA 原路径。
 
+### FogColorChanger 性能热修（`fogColorHotfix`，由 `local.FogColorChangerHotfix` 并入）
+
+- 问题：REF native 邻图渲染把每张可见图的 `Map.MapUpdate` 包进 `MapRenderScope`，scope 内 `Find.CurrentMap` 变成
+  当前正在渲染的图；FogColorChanger 的 `SkyManagerUpdate` Postfix 用 `___map == Find.CurrentMap` 判定，导致最大缩放时
+  最多 5 张可见图每帧都调 `LocalRockFog.Update`。其 `LocalRockFog` 用单个静态 `lastMap` 判断换图，多图交替时每次都判为
+  换图 → 清空岩石材质缓存并扫描全图（满视野 `bug215` 实测无热修 ~29fps / 有热修 66fps）。
+- 做法（软依赖反射；`Source/FogColorCompat.cs`，无编译期 FogColorChanger 引用）：在 `LocalRockFog.Update(Map)` 与
+  `Invalidate()` 上挂 Waves 的 HarmonyInstance Prefix（`Priority.First`，owner = `RimExodus.WavesCompat`）：
+  仅当 `fogColorHotfix=true` 且 native 邻图渲染 active 时生效；每张图首次被 Update 调用时记入 Seen，之后再次轮到它时
+  先把静态 `lastMap` 对齐到该图，使原方法不把多图交替误判为换图；原 dirty 标志（ColorsChanged/RocksChanged/
+  PendingCells）仍按原逻辑触发扫描；`InvalidatePrefix` 清空 Seen，保证设置变化后新状态正常重扫；缺失/签名不符只
+  `Log.WarningOnce` 并 inactive；Prefix 内 try/catch 绝不破坏游戏。
+- 前提：FogColorChanger 已安装且 native 邻图渲染开启；legacy（native off）或 FogColorChanger 缺失时零行为。
+- **独立 `local.FogColorChangerHotfix` 已退役**：功能已并入本包并由本包统一负责；请用户从 mod 列表移除该独立 mod
+  （不要同时启用，避免重复补丁/旧 Harmony owner）。首次 `Game.UpdatePlay` 绑定完成后日志一行
+  `[RimExodus.Compat] fog color compat: bound/absent ... setting=... native=...`（只记一次）。
+
 ### 回退
 
-- 设置页关闭 `daGlobalCloud` / `wrNativeMultiMap`（默认开启，关掉即回到旧逐图行为）；或创建 `%TEMP%\rex-da-cloud-global-off` /
-  `%TEMP%\rex-wr-native-fix-off` 临时强制关闭（off 优先于 on/setting）；或换回旧 DLL。
-- 两项均不修改 DA/WR 源文件、不新增存档字段；旧 Config 无新节点时按默认 **true** 读取（旧 `/rex-*-off` 门控仍可强制关）。
-- 只需回退其中一项：分别用 `daGlobalCloud` / `wrNativeMultiMap` 设置或各自 `-off` 门控；dev 门控 `rex-da-global-cloud` /
-  `rex-wr-native-fix` 仍可强制开启用于 A/B。
+- 设置页关闭对应开关：`daGlobalCloud` / `wrNativeMultiMap` / `fogColorHotfix`（默认开启，关掉即回到旧行为）；
+  DA/WR 还可创建 `%TEMP%\rex-da-cloud-global-off` / `%TEMP%\rex-wr-native-fix-off` 临时强制关闭（off 优先于 on/setting）；
+  或换回旧 DLL。
+- 三项均不修改 DA/WR/FogColorChanger 源文件、不新增存档字段；旧 Config 无新节点时按默认 **true** 读取。
+- 只需回退其中一项：分别用对应设置关闭；DA/WR 的 dev 门控 `rex-da-global-cloud` / `rex-wr-native-fix` 仍可强制开启用于 A/B；
+  FogColorChanger 热修为设置开关（无 `%TEMP%` 门控）。
+- 若用户仍保留独立 `local.FogColorChangerHotfix`：移除它后本包的 `fogColorHotfix` 接管；也可关闭本包 `fogColorHotfix`
+  以恢复原版 FogColorChanger 行为（~29fps 基线）。
 
 ## 六、构建
 
@@ -305,3 +336,10 @@ when the mod is absent or native rendering is off, and add no save fields. Not i
 Panner screen overlay, HimmelNach/SunShadow colour, aurora map conditions, `Vereisung` simulation, and other
 single-map caches listed above. Dev probes: `%TEMP%\rex-da-cloud-probe` and `%TEMP%\rex-wr-probe` write
 `-probe.txt` reports only in `-p:DevProbes=true` builds.
+
+WavesCompat is also the single carrier for RimExodus compatibility with external mods. Since 2026-12-15 it also
+contains the FogColorChanger performance hotfix (`fogColorHotfix`, on by default; native-only; zero effect when
+FogColorChanger is absent or native rendering is off; can be disabled in settings to restore original behaviour).
+It aligns `LocalRockFog.lastMap` for already-seen maps so native multi-map rendering no longer rescans the whole
+map every frame, and clears its seen set on `Invalidate()`. The standalone `local.FogColorChangerHotfix` mod is
+retired and merged here; remove it from the mod list when using this package.

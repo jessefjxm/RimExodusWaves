@@ -28,7 +28,7 @@ namespace RimExodusWaves
     /// 1) 根因修复（FadeVoidWaterAlpha 按 quad）：旧实现逐顶点用 `(int)v.x,(int)v.z` 判 void。原版
     ///    Terrain/Watergen 每格独立追加 4 顶点、6 索引/quad；最后一个真实水面格 quad 的外侧两顶点
     ///    坐标正好落在相邻 void 格 → 被归零，整行真实水面形成 1 格宽 alpha 渐变。native 下 REF 按
-    ///    共享 seam footprint 裁掉邻图地形 + 用户 `hideVoidShadow=True` 去掉 ShadowMask → 淡出带背后
+    ///    共享 seam footprint 裁掉邻图地形 + 用户旧配置的「隐藏空洞暗影」（已退役删除）去掉 ShadowMask → 淡出带背后
     ///    没有不透明内容，露出深棕/黑细带（bug213 北邻黑边；Lead A/B：仅 `trimVoidWater=False` 消失）。
     ///    现改为取每个 quad 顶点最小角所属格判定：只对**整格落在 void** 的 quad 归零 alpha，
     ///    真实格 quad（含横跨到 void 边界的外侧顶点）一律不碰；legacy/无 Borderless 回退也修掉误伤。
@@ -38,7 +38,7 @@ namespace RimExodusWaves
     ///    在 Borderless 之后执行（加载顺序 RE → Borderless → Waves，同优先级按绑定顺序），会按还原后的
     ///    void 把垫底水面的 alpha 归零（本 bug 场景日志显示 bake skipped/baked=0 未触发，但这是潜在次生
     ///    冲突，必须一并消除）。无 Borderless / legacy（native 关闭且 Borderless 未接管）保留回退。
-    /// 用户现网配置 trimVoidWater 默认 true、hideVoidShadow=True，无需改配置。
+    /// 用户现网配置 trimVoidWater 默认 true，无需改配置（隐藏空洞暗影开关已退役删除，旧 Config 残留节点被 Scribe 忽略）。
     /// </summary>
     internal static class VoidWaterQuadTrim
     {

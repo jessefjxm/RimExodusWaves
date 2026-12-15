@@ -17,9 +17,12 @@ namespace RimExodusWaves
     ///   所有 SectionLayer（浪/河/雪）本来就都会画 → 邻图桥在 native 下不可达，保留只为不破坏非 native 支持。
     ///
     /// 当前在 native 下仍生效的修复：WaveUvSeam / RiverUvSeam（世界坐标 UV）、VoidSeaField（void 当海）、
-    /// ShoreBeyond（图外岸线）、WaveEdgeTrim（地图边界白线）、VoidShadowHide（hideVoidShadow 当前唯一 owner）、
+    /// ShoreBeyond（图外岸线）、WaveEdgeTrim（地图边界白线）、
     /// VoidWaterQuadTrim（Borderless SeamGapBake / RE 自带烘焙接管垫底时自动让位）、
     /// SnowMirrorPatch（RE native / WorldSnowField / SeamSnowOwnerFill 接管时让位，仅 legacy 回退）。
+    ///
+    /// 已退役（2026-12-15，bug213）：VoidShadowHide / hideVoidShadow 在 A/B 验证当前 native+Borderless
+    /// 配置下开/关无可见差异后归档删除；Borderless 同名实验补丁 Patch_HideHoleShadow 保留默认关。
     ///
     /// 另外（2026-12）处理“降频地图”：RimExodus 把可见邻图降到 N% tick 后，天气/积雪/结冰这些需要
     /// 持续模拟的东西会慢 N 倍。该问题的修正（tick 白名单）已在 **2026-12-13 迁往 RimExodus Borderless**
@@ -50,9 +53,12 @@ namespace RimExodusWaves
             // 2026-12-15（bug213 清理）：以下类已归档到 work/bug213/impl/removed/ 并移除挂载：
             //   HostOverlapClip（编译排除）、CloudShadowBridge（未挂载 + drawNeighborClouds 死设置）、
             //   WaveBackdropOverlay / SeamGapSea / VoidRingWater（legacy 钩子 + 默认关 / voidAsSea 早退的历史死路）。
+            // 2026-12-15（bug213 vshadow）：VoidShadowHide / hideVoidShadow 已归档到
+            //   work/bug213/vshadow/impl/removed/VoidShadowHide.cs，并从挂载、设置、界面与启动日志移除：
+            //   当前 native+Borderless 下开/关无可见差异；Borderless 同名实验补丁保留默认关。
             // 保留挂载：WaveEdgeTrim（方框边界白线）、RiverUvSeam（UV 世界坐标；legacy 桥里补重试）、
-            //   VoidShadowHide（hideVoidShadow 当前唯一 owner）、NeighbourBandWaves（仅 legacy 桥内生效）、
-            //   VoidSeaField（void 当海）、VoidWaterQuadTrim（外部垫底 owner 接管时让位）。
+            //   NeighbourBandWaves（仅 legacy 桥内生效）、VoidSeaField（void 当海）、
+            //   VoidWaterQuadTrim（外部垫底 owner 接管时让位）。
             // 自动绑定（PatchAll）：WaveUvSeam、SnowMirrorPatch（外部雪 owner 接管时让位）、legacy 邻图桥。
 #if RIMEXODUS_DEV_PROBES
             PerfProbe.Install(HarmonyInstance);
@@ -62,7 +68,6 @@ namespace RimExodusWaves
 #endif
             WaveEdgeTrim.Install(HarmonyInstance);
             RiverUvSeam.TryPatch(HarmonyInstance);
-            VoidShadowHide.Install(HarmonyInstance);
             NeighbourBandWaves.Install(HarmonyInstance);
             VoidSeaField.Install(HarmonyInstance);
             VoidWaterQuadTrim.Install(HarmonyInstance);
@@ -74,7 +79,6 @@ namespace RimExodusWaves
                 + " shadows=" + Settings.drawNeighborShadows
                 + " shore=" + Settings.shoreBeyond
                 + " trimVoidWater=" + Settings.trimVoidWater
-                + " hideVoidShadow=" + Settings.hideVoidShadow
                 + " wavesApi=" + SafeApiVersion());
         }
 
@@ -106,8 +110,6 @@ namespace RimExodusWaves
             Settings.clipFadeCells = (int)System.Math.Round(listing.Slider(Settings.clipFadeCells, 0f, 8f));
             listing.CheckboxLabeled("RimExodusWaves_VoidAsSea".Translate(), ref Settings.voidAsSea,
                 "RimExodusWaves_VoidAsSeaTip".Translate());
-            listing.CheckboxLabeled("RimExodusWaves_HideVoidShadow".Translate(), ref Settings.hideVoidShadow,
-                "RimExodusWaves_HideVoidShadowTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -170,10 +172,6 @@ namespace RimExodusWaves
         /// <summary>2026-12-06：把「最近实例地形是海」的 void 格在 Waves 岸线场里算成海（去掉六边形边的假海岸）。</summary>
         public bool voidAsSea = true;
         public int clipFadeCells = 0;
-        /// <summary>隐藏接缝 void 格上的 ShadowMask 暗影（默认 false；用户旧配置持久化 true）。
-        /// Borderless 同名补丁 Patch_HideHoleShadow 默认关且只认 MapParent_SeamlessTile、漏家园图，
-        /// 所以当前这份仍是唯一 owner，暂不删除/让位。</summary>
-        public bool hideVoidShadow = false;
         public bool trimWaveAtMapEdge = true;
         public bool worldSpaceWaveUv = true;
         public bool clipWaveOverlap = true;
@@ -194,13 +192,13 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref neighbourBandWaves, "neighbourBandWaves", true);
             Scribe_Values.Look(ref voidAsSea, "voidAsSea", true);
             Scribe_Values.Look(ref clipFadeCells, "clipFadeCells", 0);
-            Scribe_Values.Look(ref hideVoidShadow, "hideVoidShadow", false);
             Scribe_Values.Look(ref trimWaveAtMapEdge, "trimWaveAtMapEdge", true);
             Scribe_Values.Look(ref worldSpaceWaveUv, "worldSpaceWaveUv", true);
             Scribe_Values.Look(ref clipWaveOverlap, "clipWaveOverlap", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             // 2026-12-15（bug213）：seamBandWaves / seamGapSea / seamGapWater / waveInVoid / voidRingWater /
-            // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除。
+            // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除；
+            // 同轮 VoidShadowHide 归档后 hideVoidShadow 也移除。
             // 旧 Config XML 残留同名节点安全：RimWorld 的 Scribe_Values.Look 读取时只按 label 取
             // `Scribe.loader.curXmlParent[label]`，不会被读取的多余节点直接忽略（不报错、不崩）。
             base.ExposeData();

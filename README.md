@@ -14,8 +14,9 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 > RimExodus Framework 对每张可见图直接 `DrawMapMesh`，所有 `SectionLayer`（浪/河/雪）本来就都会画，
 > 因此下面的邻图桥（`WaveLayerBridge` / `WaveClip` / `WaveCoverage` / `NeighbourBandWaves`）在 native 下
 > 不再被调用，只保留为 legacy 回退；native 下真正生效的是世界坐标 UV（`WaveUvSeam` / `RiverUvSeam`）、
-> `VoidSeaField`（void 当海）、`ShoreBeyond`（图外岸线）、`WaveEdgeTrim`（地图边界白线）、
-> `VoidShadowHide` 与让位后的 `VoidWaterQuadTrim` / `SnowMirrorPatch`。详见 `docs/design/rimworldwaves-compat.md`。
+> `VoidSeaField`（void 当海）、`ShoreBeyond`（图外岸线）、`WaveEdgeTrim`（地图边界白线）与让位后的
+> `VoidWaterQuadTrim` / `SnowMirrorPatch`。详见 `docs/design/rimworldwaves-compat.md`。
+> 原 `VoidShadowHide`（`hideVoidShadow`）已于 2026-12-15 测试后退役删除（当前 native+Borderless 下无可观测作用）。
 
 > 一句话：RimExodus 让**地图**连起来；本包让**地图上的视觉层**也连起来（native 下由原生逐图渲染承接）。
 
@@ -148,13 +149,15 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | 浪面重叠裁剪 / 重叠淡出 | 开/0 | **仅 legacy**：按实际覆盖裁剪重叠区浪面 |
 | 邻图六边形补浪（`neighbourBandWaves`） | 开 | **仅 legacy**：补邻图裁切带浪面 |
 | void 当海（`voidAsSea`） | 开 | 岸线场把「最近实例地形是海」的 void 当海，去掉六边形边假海岸（native 下仍生效） |
-| 隐藏空洞暗影（`hideVoidShadow`） | 关（用户旧配置为开） | 禁用接缝 void 格 `MatBases.ShadowMask` 子网格；Borderless 同名补丁默认关且漏家园图，当前由本包承担 |
 | 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效） |
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
 > 旧 Config XML 里残留的同名节点会被 RimWorld 的 `Scribe_Values.Look` 按名读取时安全忽略。
+> 同日 `隐藏空洞暗影（hideVoidShadow / VoidShadowHide）` 也已退役删除：当前 native+Borderless 全量档同机位
+> A/B 测试开/关画面无可见差异（接缝暗像素均为 0），旧 Config 残留的 `<hideVoidShadow>` 节点同样被安全忽略；
+> Borderless 里同名的实验补丁 `Patch_HideHoleShadow` 保留默认关。
 
 ## 五、已验证 / 限制（2026-12-02 实机；2026-12-15 bug213 更新）
 
@@ -212,8 +215,10 @@ Under RimExodus's 1.7 **native neighbour rendering** (`nativeNeighborRendering=t
 REF draws every visible map's own `SectionLayer`s, so the legacy neighbour-layer bridge
 (`WaveLayerBridge` / `WaveClip` / `WaveCoverage` / `NeighbourBandWaves`) is kept only as a fallback.
 What remains active in native mode is the Waves/Living Waters world-space UV fixes, the
-`WavesApi.AddShoreBeyondMap` provider, `VoidSeaField` (void-as-sea for shore fields), `WaveEdgeTrim`
-(map-edge wave alpha fix), and `VoidShadowHide`. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap
+`WavesApi.AddShoreBeyondMap` provider, `VoidSeaField` (void-as-sea for shore fields) and `WaveEdgeTrim`
+(map-edge wave alpha fix). `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
+no visible difference under native+Borderless; Borderless keeps its own experimental `Patch_HideHoleShadow`
+off by default. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap
 bake under native+Borderless (and its legacy fallback now fades only full-void quads, fixing the bug213
 boundary-water black band); `SnowMirrorPatch` yields to RE's native/global snow owner. Weather
 SkyOverlays (rain/snowfall/fog) remain current-map-only by engine design. The throttled-map tick

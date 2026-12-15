@@ -17,8 +17,6 @@
   <RimExodusWaves_DrawNeighborShadowsTip>Captures SchattenSchicht / LiveSchatten drawing through MapDrawCapture and replays it on neighbouring maps (requires Weather Reimagined).</RimExodusWaves_DrawNeighborShadowsTip>
   <RimExodusWaves_ShoreBeyond>Shore beyond the map (Waves)</RimExodusWaves_ShoreBeyond>
   <RimExodusWaves_ShoreBeyondTip>Through WavesApi.AddShoreBeyondMap: every cell outside the map asks the neighbouring map for its real shore data (dormant neighbours answer too).</RimExodusWaves_ShoreBeyondTip>
-  <RimExodusWaves_HideVoidShadow>No void shadow at the seam</RimExodusWaves_HideVoidShadow>
-  <RimExodusWaves_HideVoidShadowTip>The 1-2 cells cut away by the map's hexagon draw a near-black placeholder shadow; that shadow sits on top of the water and waves and shows as a dark band along the seam. Hiding it lets the filled sea and its waves show through.</RimExodusWaves_HideVoidShadowTip>
   <RimExodusWaves_SeamRingWaves>Waves on the map's hexagon rim</RimExodusWaves_SeamRingWaves>
   <RimExodusWaves_SeamRingWavesTip>The 1-2 cells shaved off by the map's hexagon are treated as land by the wave layer, so the rim shows as a flat strip. This makes the wave layer treat those cells as sea (the terrain itself is untouched, so the hexagon keeps its shape).</RimExodusWaves_SeamRingWavesTip>
   <RimExodusWaves_ClipFade>Wave overlap fade: {0} cells</RimExodusWaves_ClipFade>

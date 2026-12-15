@@ -17,8 +17,6 @@
   <RimExodusWaves_DrawNeighborShadowsTip>用 MapDrawCapture 捕获 SchattenSchicht / LiveSchatten 的绘制，带到邻图上（装了 WR 才生效）。</RimExodusWaves_DrawNeighborShadowsTip>
   <RimExodusWaves_ShoreBeyond>图外岸线由邻图回答（Waves）</RimExodusWaves_ShoreBeyond>
   <RimExodusWaves_ShoreBeyondTip>通过 WavesApi.AddShoreBeyondMap：图外每一格向相邻地图查询真实的岸线数据（休眠邻图也回答）。</RimExodusWaves_ShoreBeyondTip>
-  <RimExodusWaves_HideVoidShadow>接缝不再画虚空暗影</RimExodusWaves_HideVoidShadow>
-  <RimExodusWaves_HideVoidShadowTip>地图六边形裁切掉的那 1–2 格会画一块近黑的占位暗影，它压在水面和浪面之上，表现为接缝边上的暗带。关掉它，补画出来的海水和浪就露出来了。</RimExodusWaves_HideVoidShadowTip>
   <RimExodusWaves_SeamRingWaves>六边形边缘也画浪</RimExodusWaves_SeamRingWaves>
   <RimExodusWaves_SeamRingWavesTip>地图被裁成六边形后，边上那 1–2 格在浪层里被当成陆地，于是沿边一条没有浪的平带。开启后浪层把这几格按海水处理（地形本身不动，六边形形状不变）。</RimExodusWaves_SeamRingWavesTip>
   <RimExodusWaves_ClipFade>波浪重叠淡出：{0} 格</RimExodusWaves_ClipFade>

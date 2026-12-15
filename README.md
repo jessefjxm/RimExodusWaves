@@ -183,6 +183,75 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 4. WR 的 `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（直接 `Graphics.DrawMesh`），
    子网格收集不到；要支持得单独绘制。
 
+## 五·五、天气模组兼容：DA 云影全局化 / WR native 多图（默认开启）
+
+两项都是 **native 邻图渲染**（`nativeNeighborRendering=true`）下的渲染层兼容，不改 DA / WR 源码、不写存档；
+没有安装对应模组、native 关闭或 DA/WR 自己的相关开关关闭时**自动零行为**。
+**默认开启**（`daGlobalCloud=true` / `wrNativeMultiMap=true`；旧 Config 无这两个节点时按 `true` 读取），
+可在设置页关闭恢复旧行为，或临时使用 `%TEMP%` 门控做 A/B/回退。
+**绑定时机**：为了不在 Mod 构造期 / AssetBundle 加载完成前触发 DA_Shaders 等 `StaticConstructorOnStartup`
+静态构造，`WavesCompatMod` 构造期只挂一个轻量 bootstrap；所有 DA/WR 类型解析、静态字段绑定与 dev 探针安装
+延后到首次 `Game.UpdatePlay`（Priority.First，已在所有 Mod 构造与 StaticConstructorOnStartup 之后、首张图
+绘制之前）执行；重复调用幂等，DA/WR 缺失时保留未安装状态并按 120 帧节流安全重试。
+
+### DA 云影全局化（`daGlobalCloud`）
+
+- 问题：Dynamic Atmosphere 的 `MapComponent_Atmosphere.Draw()` 每张图各自调 `DA_MapCloudField.Prepare`，
+  使用“本图本地 rect + 含 `map.uniqueID` 的缓存键 + 单个静态 RT”；native 逐图渲染时每张图重画一次并覆盖同一个 RT，
+  云影在接缝两侧错位、切图/可见集变化时整体跳变。
+- 做法（软依赖反射；`Source/DaCloudGlobal.cs`）：`MapComponent_Atmosphere.Draw` 每帧按图去重（A-P1）；
+  `DA_MapCloudField.Prepare` 改成世界并集 rect（host + 直接邻图，按 `SeamlessMapData.TileOrigin` 取整锚定）+ 世界风
+  + 单张 ≤2048² RT（A-P2）；`Unpublish` 不让其他图清掉已发布场（A-P3）；云影材质 `_Wind` 换世界风（A-P4）；
+  WR 不存在时在 `Map.MapUpdate` Postfix 为 native scope 内每张可见图补 DA `Draw`（邻图只补云影，A-P5）；
+  `Current.Game` setter 释放 RT/材质（A-P6）。
+- 每图仍按自己的 `MapVisualState.cloudCover/cloudDarkness` 决定云量/暗度（同天气一致，不同天气允许差异）。
+- 前提：DA 自己的 `enabled / mapEffects / mapCloudShadows / mapFieldTexture` 都开；否则自动让位 DA 原逻辑。
+- 坐标采样分支：云场 rect 有 **L（图本地坐标）** / **W（display 世界坐标）** 两种公式；**默认 W（`UseLocalCoords=false`）**
+  （已实机 A/B：同天气跨缝阶跃 W=1.7 与关闭云影基线一致，L=2.3）。`%TEMP%\rex-da-cloud-local` 仅保留作切 L 的 A/B 门控。
+- dev 门控：`%TEMP%\rex-da-global-cloud` 强制开；`%TEMP%\rex-da-cloud-global-off` 强制关（off 优先；默认开启后推荐用 `-off` 临时回退）。
+- dev 探针（仅 `-p:DevProbes=true`）：`%TEMP%\rex-da-cloud-probe` 存在时写 `%TEMP%\rex-da-cloud-probe.txt`，
+  记录每帧每图 Draw/Prepare/Unpublish/DrawQuad/MapUpdate/WeatherManager.DrawAllWeather 计数、inScope、scope/host、
+  plan offset、TileOrigin、cover/darkness、RT 尺寸、Blit、原 DA 缓存键 WouldBlit、材质 `_Wind`/全局 field rect 等。
+
+### WR native 多图兼容（`wrNativeMultiMap`）
+
+- 问题：Weather Reimagined 把每图缓存（掩码、门、屋顶影、火影等）放在静态字段里，并用“每帧只放行第一张图”的守卫；
+  native 逐图渲染时非首图没有遮挡/屋顶影/火影、切图销毁重建网格、`Freiflaeche` 每次换图 `Leeren()`。
+- 做法（软依赖反射 + 按 Map 的 state swap；`Source/WrNativeFix.cs` / `WrFreiflaecheCompat.cs` / `WrShadowCompat.cs` / `WrIceSnowCompat.cs`）：
+  - `Freiflaeche`（B1）：29 个每图静态字段（含 readonly 容器，经 Harmony ref 委托交换）按图保存，入口
+    `Zeichnen / Fuer / TuerZeichnen / BaumGeaendert / DachGeaendert / TraufeGeaendert` Prefix 压栈 + Finalizer 弹栈；
+    `BergeSetzen` 变更标记所有图；`Vergessen`、`Map.Dispose`、`Current.Game` 清理并销毁 Mesh。
+  - `Lichtquellen.WetterSetzen`（B1）：`_WR_Wetter` 每图一次（同图同帧跳过）。
+  - `LiveSchatten.DachZeichnen`（B1）：`dachTeil / dachKarte / dachStand / dachBild / dachLeer` 每图；`Zuruecksetzen` 清状态。
+  - `FeuerSchattenMaske.Zeichnen`（B1）：`bild / stand / karte / bereich / zuletzt / leer / netz` 每图；`Zuruecksetzen` 清状态。
+  - `SchattenAtlas.Pflegen`（B1）：保留每帧一次后台收集，把“本帧有新图块”的返回值通知改为每图每帧一次。
+  - `Eisdecke`（B2）：`maske / pixel / karte / veraltet / zuletzt / Zellen` + **每图 `material/hoch/seite` 材质副本** 按图保存；
+    `Geaendert` 标记所有图 `veraltet`；不再每帧每图切换重建/串图；`Map.Dispose`/`Current.Game` 销毁每图 Texture2D + 材质。
+  - `SchneeVorrat.AusFeld/InsFeld`（B2）：每图 `feldKarte / felder`；`feldStand` 保持全局失效代；`FeldVergessen` 只清已释放地图状态。
+  - `SchneeMod.KarteHatSchnee / KarteHatTraufen`（B2）：每图缓存字段，消除多图交替时反复扫描雪网格/檐列表；`KartenVergessen` 清表。
+  - `GrosseBaeume.Decke`（B2）：每图 `decke / deckeKarte / deckeBild / deckeLeer`；`Leeren` 清表。
+- 前提：WR 已安装且 native 邻图渲染开启；legacy（native off）或 WR 缺失时所有补丁立即不激活（完全基线）。
+- dev 门控：`%TEMP%\rex-wr-native-fix` 强制开；`%TEMP%\rex-wr-native-fix-off` 强制关（off 优先；默认开启后推荐用 `-off` 临时回退）。
+- dev 探针（仅 `-p:DevProbes=true`）：`%TEMP%\rex-wr-probe` 存在时写 `%TEMP%\rex-wr-probe.txt`，记录每图调用/
+  `Leeren`/守卫跳过/重建/`Pflegen` 通知计数，以及 B2 的 Eisdecke 重建/Zellen/mask 尺寸、`AusFeld` 命中/未命中、
+  `InsFeld` 分配/数组长度、`KarteHatSchnee/Traufen` 缓存命中与返回、`GrosseBaeume.Decke` 重建/长度；基线与候选都会记录。
+- **未包含 / 后续（评估项）**：
+  - `SchneeShader.Pflegen` 可见图预加载（§3.11，可选，未做）；
+  - `Panner.screenOverlayMat` 每图全屏 overlay 重复叠加、`HimmelNach / tagTon / MatBases.SunShadow` 共享颜色、
+    极光地图级 condition（语义如此）、`Vereisung` 冻冰数据层跨图一致性（数据/模拟层，纯渲染不修）；
+  - `Lichtquellen.Nahe` / `SchattenSchicht.Takt/Umschalten` 等单图缓存（仅 perf 热点再做）；
+  - Quiet Wonders 云影（QW 侧，当前用户 `cloudShadows=false`）；
+  - 树/灌木/物品/檐雪读取各图真实 `snowGrid` 的数据层差异；DA 坐标分支 L 不设为默认；DA `mapFieldTexture=false` /
+    `mapCloudShadows=false` 时让位 DA 原路径。
+
+### 回退
+
+- 设置页关闭 `daGlobalCloud` / `wrNativeMultiMap`（默认开启，关掉即回到旧逐图行为）；或创建 `%TEMP%\rex-da-cloud-global-off` /
+  `%TEMP%\rex-wr-native-fix-off` 临时强制关闭（off 优先于 on/setting）；或换回旧 DLL。
+- 两项均不修改 DA/WR 源文件、不新增存档字段；旧 Config 无新节点时按默认 **true** 读取（旧 `/rex-*-off` 门控仍可强制关）。
+- 只需回退其中一项：分别用 `daGlobalCloud` / `wrNativeMultiMap` 设置或各自 `-off` 门控；dev 门控 `rex-da-global-cloud` /
+  `rex-wr-native-fix` 仍可强制开启用于 A/B。
+
 ## 六、构建
 
 ```powershell
@@ -224,3 +293,15 @@ boundary-water black band); `SnowMirrorPatch` yields to RE's native/global snow 
 SkyOverlays (rain/snowfall/fog) remain current-map-only by engine design. The throttled-map tick
 whitelist that keeps neighbour weather, snowfall and lake ice running now lives in RimExodus Borderless.
 Dev probes are compiled only with `-p:DevProbes=true`; release builds contain no `%TEMP%` probe IO.
+2026-12-15 weather-mod compatibility (on by default since Slice3; can be disabled per setting or with the
+`%TEMP%\rex-*-off` gates): `daGlobalCloud` makes Dynamic Atmosphere's cloud shadow field world-anchored
+(one RT, one world wind, per-map published rect; default W branch verified against the cloud-shadow-off baseline,
+with `%TEMP%\rex-da-cloud-local` / `%TEMP%\rex-da-global-cloud` / `%TEMP%\rex-da-cloud-global-off` gates);
+`wrNativeMultiMap` gives Weather Reimagined per-map state under native rendering: B1 `Freiflaeche` masks,
+`Lichtquellen.WetterSetzen` shadow colour, `LiveSchatten.DachZeichnen`, `FeuerSchattenMaske`, `SchattenAtlas.Pflegen`,
+and B2 `Eisdecke` mask/material, `SchneeVorrat` field cache, `SchneeMod.KarteHatSchnee/KarteHatTraufen` caches and
+`GrosseBaeume.Decke` (`%TEMP%\rex-wr-native-fix` / `-off` gates). Both soft-depend on the weather mods, do nothing
+when the mod is absent or native rendering is off, and add no save fields. Not included: `SchneeShader` preloading,
+Panner screen overlay, HimmelNach/SunShadow colour, aurora map conditions, `Vereisung` simulation, and other
+single-map caches listed above. Dev probes: `%TEMP%\rex-da-cloud-probe` and `%TEMP%\rex-wr-probe` write
+`-probe.txt` reports only in `-p:DevProbes=true` builds.

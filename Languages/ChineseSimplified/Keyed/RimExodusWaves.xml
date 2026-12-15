@@ -22,6 +22,11 @@
   <RimExodusWaves_ClipFade>波浪重叠淡出：{0} 格</RimExodusWaves_ClipFade>
   <RimExodusWaves_VoidAsSea>六边形外按海处理（去掉假海岸）</RimExodusWaves_VoidAsSea>
   <RimExodusWaves_VoidAsSeaTip>Waves 的岸线场只认两种海水地形，RimExodus 裁六边形留下的 void 格会被当成陆地，于是沿每条六边形边都画出一圈假海岸（看起来一半是水面、一半是波浪）。开启后岸线场把「最近的真实地形是海」的 void 格算成海，浪面自然铺过接缝；不改地形，也不影响寻路。</RimExodusWaves_VoidAsSeaTip>
+  <RimExodusWaves_GroupWeather>天气模组（默认开启；需要 native 邻图渲染）</RimExodusWaves_GroupWeather>
+  <RimExodusWaves_DaGlobalCloud>Dynamic Atmosphere 云影全局化（世界统一云场）</RimExodusWaves_DaGlobalCloud>
+  <RimExodusWaves_DaGlobalCloudTip>把 Dynamic Atmosphere 的云影场改成世界锚定（单张 RT、世界风、可见图并集矩形），云影在接缝两侧保持连续、切图/可见图变化时不整体跳变。需要安装 DA 且开启 native 邻图渲染；DA 缺失、native 关闭或 DA 自己的地图云影/场纹理设置关闭时自动无效果。默认开启；可在本页关闭恢复旧逐图行为，或用 %TEMP%\\rex-da-cloud-global-off 强制关、%TEMP%\\rex-da-global-cloud 强制开做 A/B。</RimExodusWaves_DaGlobalCloudTip>
+  <RimExodusWaves_WrNativeMultiMap>Weather Reimagined 多图每图状态（native 邻图）</RimExodusWaves_WrNativeMultiMap>
+  <RimExodusWaves_WrNativeMultiMapTip>在 native 逐图渲染下，让 Weather Reimagined 的每图状态按每张可见图各自保存：屋顶/山/门/树遮挡掩码、屋顶影掩码、火影掩码、阴影色调、阴影图集通知、冰盖 mask/材质、树雪缓存、雪/檐存在缓存与大树火焰高度表，不再只有首图生效或切图重建。需要安装 WR 且开启 native 邻图渲染；WR 缺失或 native 关闭时自动无效果。默认开启；可在本页关闭恢复旧单图行为，或用 %TEMP%\\rex-wr-native-fix-off 强制关、%TEMP%\\rex-wr-native-fix 强制开做 A/B。</RimExodusWaves_WrNativeMultiMapTip>
   <RimExodusWaves_DebugLog>诊断日志（每 300 帧一条）</RimExodusWaves_DebugLog>
   <RimExodusWaves_DebugLogTip>在 Player.log 里记录邻图收集统计，排查用。</RimExodusWaves_DebugLogTip>
 </LanguageData>

@@ -60,7 +60,9 @@ Every feature has its own setting switch, so you can tell whether an effect come
 
 Not covered, by engine design: weather SkyOverlays (rain, snowfall, fog). CameraDriver.Update asks only Find.CurrentMap's weatherManager to draw them, so rain/snow particles belong to the current map's sky and are not drawn per neighbouring map.
 
-Settings: draw neighbour waves / draw other neighbour layers / shore beyond the map / debug log. All on by default (log off), each can be switched off for A/B.
+Weather mod compatibility (2026-12-15, on by default; no effect when the mod is absent or native neighbour rendering is off): with Dynamic Atmosphere, cloud shadows use one world-anchored cloud field so they stay continuous across map seams; with Weather Reimagined, per-map masks, roof/fire shadow masks, shadow colours, shadow-atlas notifications, ice-sheet mask/material, snow caches and big-tree flame height maps are kept per visible map. Both can be switched off in the mod settings, or temporarily with %TEMP%\rex-da-cloud-global-off / %TEMP%\rex-wr-native-fix-off.
+
+Settings: draw neighbour waves / draw other neighbour layers / shore beyond the map / weather mod compatibility / debug log. All on by default (log off), each can be switched off for A/B.
 
 Requires Harmony, RimExodus Framework, RimExodus - Seamless World and RimWorld: Waves. Optional: Living Waters, Weather Reimagined, any mod using standard SectionLayers.
 

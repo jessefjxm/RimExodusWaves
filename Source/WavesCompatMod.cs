@@ -72,6 +72,10 @@ namespace RimExodusWaves
             VoidSeaField.Install(HarmonyInstance);
             VoidWaterQuadTrim.Install(HarmonyInstance);
             RegisterShoreBeyond();
+            // 2026-12-15 DA/WR 兼容（Slice3 起默认开启；可在设置关闭或删/建门控临时回退；见 DaCloudGlobal.cs / WrNativeFix.cs）。
+            // task-12：构造期只挂轻量 bootstrap（Game.UpdatePlay Priority.First 首次回调时再解析/绑定
+            // DA/WR 类型与安装探针），避免在 Mod/AssetBundle 加载完成前触发 DA_Shaders 等静态构造。
+            WeatherCompatBootstrap.Install(HarmonyInstance);
             Log.Message("[RimExodus.Compat] loaded. waves=" + Settings.drawNeighborWaves
                 + " rivers=" + Settings.drawNeighborRivers
                 + " snow=" + Settings.drawNeighborSnow
@@ -110,6 +114,13 @@ namespace RimExodusWaves
             Settings.clipFadeCells = (int)System.Math.Round(listing.Slider(Settings.clipFadeCells, 0f, 8f));
             listing.CheckboxLabeled("RimExodusWaves_VoidAsSea".Translate(), ref Settings.voidAsSea,
                 "RimExodusWaves_VoidAsSeaTip".Translate());
+
+            listing.GapLine();
+            listing.Label("RimExodusWaves_GroupWeather".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_DaGlobalCloud".Translate(), ref Settings.daGlobalCloud,
+                "RimExodusWaves_DaGlobalCloudTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_WrNativeMultiMap".Translate(), ref Settings.wrNativeMultiMap,
+                "RimExodusWaves_WrNativeMultiMapTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -176,6 +187,11 @@ namespace RimExodusWaves
         public bool worldSpaceWaveUv = true;
         public bool clipWaveOverlap = true;
 
+        // 2026-12-15 DA 云影全局化 / WR native 多图兼容（Slice3 起默认开启；可在此关闭或删/建 %TEMP% 门控做 A/B；
+        // legacy/native off/DA·WR 缺失时自动零行为）
+        public bool daGlobalCloud = true;
+        public bool wrNativeMultiMap = true;
+
         public bool debugLog = false;
 
         public override void ExposeData()
@@ -195,6 +211,8 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref trimWaveAtMapEdge, "trimWaveAtMapEdge", true);
             Scribe_Values.Look(ref worldSpaceWaveUv, "worldSpaceWaveUv", true);
             Scribe_Values.Look(ref clipWaveOverlap, "clipWaveOverlap", true);
+            Scribe_Values.Look(ref daGlobalCloud, "daGlobalCloud", true);
+            Scribe_Values.Look(ref wrNativeMultiMap, "wrNativeMultiMap", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             // 2026-12-15（bug213）：seamBandWaves / seamGapSea / seamGapWater / waveInVoid / voidRingWater /
             // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除；

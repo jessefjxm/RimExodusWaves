@@ -1,3 +1,4 @@
+#if RIMEXODUS_DEV_PROBES
 using System;
 using System.Globalization;
 using System.IO;
@@ -103,3 +104,4 @@ namespace RimExodusWaves
         }
     }
 }
+#endif

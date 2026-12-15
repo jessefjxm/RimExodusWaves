@@ -12,7 +12,10 @@ using Verse;
 namespace RimExodusWaves
 {
     /// <summary>
-    /// 浪面重叠裁剪（v1.7.0）。
+    /// 浪面重叠裁剪（v1.7.0；2026-12-15 注：仅 legacy 邻图桥路径使用）。
+    ///
+    /// 只由 WaveLayerBridge.Collect 调用；native 邻图渲染（1.7 默认）下 REF 逐图原生绘制所有 SectionLayer，
+    /// 不会走本类。保留以支持 nativeNeighborRendering=false 的旧环境。
     ///
     /// 与 v1.6.0 的区别：不再把“整张地图矩形”当作已覆盖，而是**逐格**检查更高优先级的浪面
     /// （宿主 + 本帧已画过的邻图）在该世界格是否真的画了浪（alpha &gt; 3/255，见 <see cref="WaveCoverage"/>）。
@@ -42,7 +45,6 @@ namespace RimExodusWaves
         private static readonly Dictionary<long, CachedMesh> Cache = new Dictionary<long, CachedMesh>();
 
         private static readonly bool[] Mask = new bool[Section.Size * Section.Size];
-        private static bool loggedProbe;
         private static int frame = -1;
         private static Map host;
         private static int droppedQuads;
@@ -401,7 +403,7 @@ namespace RimExodusWaves
         private static bool initFailedLogged;
 
 
-        /// <summary>建一个绘制命令实例（世界坐标几何，矩阵用单位阵）。给 `VoidRingWater` 复用。</summary>
+        /// <summary>建一个绘制命令实例（世界坐标几何，矩阵用单位阵）。</summary>
         internal static object CreateCommand(Mesh mesh, Material material, int renderQueue, int renderLayer)
         {
             return CreateCommand(mesh, material, renderQueue, renderLayer, Matrix4x4.identity);

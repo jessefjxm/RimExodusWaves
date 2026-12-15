@@ -1,3 +1,4 @@
+#if RIMEXODUS_DEV_PROBES
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -190,3 +191,27 @@ namespace RimExodusWaves
         }
     }
 }
+#else
+using HarmonyLib;
+
+namespace RimExodusWaves
+{
+    /// <summary>
+    /// 生产构建（未定义 RIMEXODUS_DEV_PROBES）的无副作用占位：legacy 邻图桥 / WaveClip /
+    /// NeighbourBandWaves 里保留了 PerfProbe.Stamp()/Add() 计时点，这里返回 0 / 直接忽略，
+    /// 不碰 %TEMP%、不 File.Exists、不挂 Harmony 补丁。
+    /// </summary>
+    internal static class PerfProbe
+    {
+        internal static bool On => false;
+
+        internal static long Stamp() => 0L;
+
+        internal static void Add(string key, long start) { }
+
+        internal static void Install(Harmony harmony) { }
+
+        internal static void Flush(string rootKey) { }
+    }
+}
+#endif

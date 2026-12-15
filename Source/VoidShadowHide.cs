@@ -17,9 +17,10 @@ namespace RimExodusWaves
     /// 【做法】`SectionLayer_Terrain.Regenerate` 之后，把材质属于「空洞地形」的子网格整块禁用。
     /// 只处理无缝地块图（`MapParent_SeamlessTile`）；原生图/派系基地不碰。
     ///
-    /// 【与 Borderless 的关系】Borderless 里有个同名的 `Patch_HideHoleShadow`（默认关）；本包这一份是给
-    /// **只装主 mod + 本兼容包**的玩家用的（用户的 profile 就没有 Borderless）。两边都装时本包会检测宿主是否
-    /// 已有同名补丁类型并让位，避免重复处理。
+    /// 【与 Borderless 的关系（2026-12-15 校正）】Borderless 里有个同名的 `Patch_HideHoleShadow`，但默认关
+    /// （hideHoleShadow=false），且只处理 `MapParent_SeamlessTile`（家园图是原生 MapParent，会漏）。
+    /// 用户现网配置持久化 `hideVoidShadow=True`，本包这一份是当前唯一生效 owner，暂不让位/不删除；
+    /// 不要再按旧注释以为用户没装 Borderless。
     /// </summary>
     internal static class VoidShadowHide
     {

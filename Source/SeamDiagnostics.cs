@@ -1,3 +1,4 @@
+#if RIMEXODUS_DEV_PROBES
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -69,7 +70,6 @@ namespace RimExodusWaves
 
         private static void Postfix()
         {
-            DumpRectProbe();
             if (!installed) return;
             try
             {
@@ -81,6 +81,9 @@ namespace RimExodusWaves
                 }
 
                 if (!enabled) return;
+                // 2026-12-15（bug213）：RECT PROBE 必须在 `rex-diag-on` 门控之后执行，
+                // 否则无门控也会每帧写 %TEMP%\rex-seam.txt.rectprobe；常规 Release 构建整文件不编入。
+                DumpRectProbe();
                 var now = Time.realtimeSinceStartup;
                 if (now - lastWrite < 10f) return;
                 lastWrite = now;
@@ -340,3 +343,4 @@ namespace RimExodusWaves
         }
     }
 }
+#endif

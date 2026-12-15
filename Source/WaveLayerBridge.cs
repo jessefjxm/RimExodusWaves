@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.IO;
 using HarmonyLib;
 using RimExodus;
 using RimExodus.Maps;
@@ -14,8 +13,14 @@ using Verse;
 namespace RimExodusWaves
 {
     /// <summary>
-    /// 把邻图上“按地图各自维护的视觉层”交给 RimExodus 自己的邻图合成管线，让只在当前地图渲染的
-    /// 视觉模组也能出现在邻图上。
+    /// 把邻图上“按地图各自维护的视觉层”交给 RimExodus 自己的 **legacy** 邻图合成管线，让只在当前地图
+    /// 渲染的视觉模组也能出现在邻图上。
+    ///
+    /// 【适用范围】仅在 legacy 邻图合成（nativeNeighborRendering=false）时由
+    /// SeamlessTileRenderer.CollectNeighborLayers 调用；native 邻图渲染（1.7 默认）下该函数入口直接 return，
+    /// REF 对每张可见图直接 DrawMapMesh（所有 SectionLayer 都会画），本类不可达。保留是为了不破坏
+    /// 非 native/旧版支持；drawNeighbor* / clipWaveOverlap / clipFadeCells / neighbourBandWaves 等设置仅在
+    /// legacy 路径下生效。
     ///
     /// 三种接法：
     ///   ① 标准子网格层（SectionLayer + subMeshes）：反射调用主 mod 的
@@ -246,7 +251,10 @@ namespace RimExodusWaves
             RiverUvSeam.TryPatch(WavesCompatMod.HarmonyInstance);
 
             var settings = WavesCompatMod.Settings;
-            var wantWaves = (settings == null || settings.drawNeighborWaves) && !DevLayerToggles.NeighbourWavesOff;
+            var wantWaves = settings == null || settings.drawNeighborWaves;
+#if RIMEXODUS_DEV_PROBES
+            wantWaves = wantWaves && !DevLayerToggles.NeighbourWavesOff;
+#endif
             var wantShadows = settings == null || settings.drawNeighborShadows;
             var wantAnyLayer = settings == null
                 || settings.drawNeighborRivers || settings.drawNeighborSnow
@@ -368,11 +376,15 @@ namespace RimExodusWaves
                 snowDiagFrame = Time.frameCount;
                 try
                 {
-                    var sb = new System.Text.StringBuilder();
-                    foreach (var kv in snowDiag)
-                        sb.Append(kv.Key).Append(':').Append(kv.Value.Sections).Append('/').Append(kv.Value.Tried)
-                          .Append('/').Append(kv.Value.Ok).Append('/').Append(kv.Value.Visible).Append(' ');
-                    File.AppendAllText(Path.Combine(Path.GetTempPath(), "rex-snow.log"), DateTime.Now.ToString("HH:mm:ss ") + sb.ToString() + "\n");
+                    if (WavesCompatMod.Settings != null && WavesCompatMod.Settings.debugLog)
+                    {
+                        var sb = new System.Text.StringBuilder("snow:");
+                        foreach (var kv in snowDiag)
+                            sb.Append(' ').Append(kv.Key).Append(':').Append(kv.Value.Sections).Append('/').Append(kv.Value.Tried)
+                              .Append('/').Append(kv.Value.Ok).Append('/').Append(kv.Value.Visible);
+                        // 2026-12-15（bug213）：不再无条件写 %TEMP%\rex-snow.log；改为 debugLog 门控写 Player.log。
+                        Log.Warning("[RimExodus.Compat] " + sb);
+                    }
                     snowDiag.Clear();
                 }
                 catch { }
@@ -458,8 +470,11 @@ namespace RimExodusWaves
 
         // ------------------------------------------------------------------ 雪镜像
         /// <summary>
-        /// 邻图不被天气 tick，snowGrid 恒为 0；把宿主图对应格的雪深临时写进邻图 snowGrid（按 offset 对齐），
+        /// legacy 邻图雪镜像回退（仅在 native 关闭、未走 RE 全局雪时由本桥调用；native 下本桥不可达）：
+        /// 邻图不被天气 tick 时 snowGrid 可能为 0；把宿主图对应格的雪深临时写进邻图 snowGrid（按 offset 对齐），
         /// 重建这个 section 的雪层子网格，再原样还原——不动存档、不改邻图的实际数据。
+        /// （2026-12-13 起 Borderless TickWhitelist 负责邻图天气/降雪 tick；2026-12-15 起 SnowMirrorPatch
+        /// 在 RE native/全局雪接管时让位，本方法随 legacy 桥保留。）
         /// </summary>
         /// <summary>
         /// 一次性把宿主雪深播种到还没有雪的邻图（含宿主覆盖范围之外的格，用宿主边缘值延伸）。

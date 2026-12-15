@@ -20,10 +20,25 @@ namespace RimExodusWaves
     /// 只保留四角中心格不是 `dontRender` 的 quad（同一段里的真实海水原样保留），然后重新 finalize。
     /// 裁切带因此露出后面的邻图海面/补画，不再是"方块水贴图"。
     ///
-    /// 开关 `trimVoidWater`（**默认 true**，2026-12-05 20:2x 起：只会裁邻图真覆盖到的格，不再露 void）：2026-12-05 20:0x 实机验过——裁剪本身有效
-    /// （`removed quads=276`，66 fps 不掉），但**把水裁掉后裁切带会露出紫色的 void**，
-    /// 因为原本正是这层水在遮 void。要正解需要"给 void 圈补世界坐标水面"（补画层已有这套逻辑），
-    /// 而不是简单删；所以先默认关，代码留着给后续接上。
+    /// 开关 `trimVoidWater`（**默认 true**；另有 retintVoidWater / fixVoidWaterAlpha 两个历史A/B开关）：
+    /// 对 `SectionLayer_Terrain` / `SectionLayer_Watergen` 里材质名含 `TerrainWater` 的水面子网格，
+    /// 把烘焙在本图 void 格上的水面 alpha 归零（保留几何；2026-12-05 实测 66 fps 不掉）。
+    ///
+    /// 【2026-12-15 bug213 修复：两层】
+    /// 1) 根因修复（FadeVoidWaterAlpha 按 quad）：旧实现逐顶点用 `(int)v.x,(int)v.z` 判 void。原版
+    ///    Terrain/Watergen 每格独立追加 4 顶点、6 索引/quad；最后一个真实水面格 quad 的外侧两顶点
+    ///    坐标正好落在相邻 void 格 → 被归零，整行真实水面形成 1 格宽 alpha 渐变。native 下 REF 按
+    ///    共享 seam footprint 裁掉邻图地形 + 用户 `hideVoidShadow=True` 去掉 ShadowMask → 淡出带背后
+    ///    没有不透明内容，露出深棕/黑细带（bug213 北邻黑边；Lead A/B：仅 `trimVoidWater=False` 消失）。
+    ///    现改为取每个 quad 顶点最小角所属格判定：只对**整格落在 void** 的 quad 归零 alpha，
+    ///    真实格 quad（含横跨到 void 边界的外侧顶点）一律不碰；legacy/无 Borderless 回退也修掉误伤。
+    /// 2) owner 让位（Postfix 入口）：native+Borderless 环境下整个 Postfix 直接 return；另外 Borderless
+    ///    `Patch_SeamGapBake`（或 RE 主机 `Patch_SectionLayerTerrain_BakeSeamGap`）接管接缝垫底时也让位。
+    ///    原因：Borderless Prefix 临时把 void 格写成垫底地形再烘焙、Postfix 还原 topGrid；Waves Postfix
+    ///    在 Borderless 之后执行（加载顺序 RE → Borderless → Waves，同优先级按绑定顺序），会按还原后的
+    ///    void 把垫底水面的 alpha 归零（本 bug 场景日志显示 bake skipped/baked=0 未触发，但这是潜在次生
+    ///    冲突，必须一并消除）。无 Borderless / legacy（native 关闭且 Borderless 未接管）保留回退。
+    /// 用户现网配置 trimVoidWater 默认 true、hideVoidShadow=True，无需改配置。
     /// </summary>
     internal static class VoidWaterQuadTrim
     {
@@ -36,6 +51,19 @@ namespace RimExodusWaves
         private static bool installed;
         private static bool broken;
         private static bool logged;
+        private static bool yieldLogged;
+        private static bool ownerLookupDone;
+        private static bool hostBakeChecked;
+        private static bool hostBakeExists;
+        private static Type nativeType;
+        private static PropertyInfo nativeEnabledProperty;
+        private static FieldInfo nativeEnabledField;
+        private static Type borderlessBakeType;
+        private static Type borderlessSettingsType;
+        private static Type borderlessModType;
+        private static FieldInfo borderlessSettingsField;
+        private static FieldInfo borderlessMasterField;
+        private static FieldInfo borderlessBakeField;
         private static readonly List<int> keep = new List<int>();
 
         internal static bool Active
@@ -80,12 +108,87 @@ namespace RimExodusWaves
             }
         }
 
-        /// <summary>Regenerate 先用真实地形烘焙，所以这里要在**烘焙期间**判断——用真 Map 的 terrainGrid 不可靠，
-        /// 因此改在 postfix 里按 quad 位置 + `terrainGrid` 当前值判断（RE 的 bake 会在 postfix 之后才还原，
-        /// 见 Patch_SectionLayerTerrain_BakeSeamGap 的实现顺序；若判断不到，退化为"整段都是 void 才整块禁用"）。</summary>
+        /// <summary>
+        /// 是否让位给外部 owner：
+        ///   - RE 主 mod 自带接缝烘焙（Patch_SectionLayerTerrain_BakeSeamGap）→ 让位；
+        ///   - native 邻图渲染 + Borderless 已安装（检测 RimExodusBorderless 类型）→ 整个 Postfix 直接 return
+        ///     （bug213 诊断首选最小修复：native 下 Waves 旧桥不参与，void 格水面只来自外部 bake，trim 只剩误伤真实边界水面的风险）；
+        ///   - Borderless `Patch_SeamGapBake` 实际生效（总开关 + seamBakeEnabled）→ 让位（防垫底水被归零的次生冲突）。
+        /// 类型/字段只解析一次，Borderless/native 设置值每次实时读取（游戏内开关可立即回退/让位）。
+        /// </summary>
+        internal static bool SeamBackdropOwnedElsewhere()
+        {
+            try
+            {
+                if (!hostBakeChecked)
+                {
+                    hostBakeChecked = true;
+                    hostBakeExists = AccessTools.TypeByName("RimExodus.Patch_SectionLayerTerrain_BakeSeamGap") != null;
+                }
+
+                if (hostBakeExists) return true;
+
+                if (!ownerLookupDone)
+                {
+                    ownerLookupDone = true;
+                    const BindingFlags staticAny = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                    nativeType = AccessTools.TypeByName("RimExodus.SeamlessNativeRendering");
+                    if (nativeType != null)
+                    {
+                        nativeEnabledProperty = nativeType.GetProperty("Enabled", staticAny);
+                        if (nativeEnabledProperty == null) nativeEnabledField = nativeType.GetField("Enabled", staticAny);
+                    }
+
+                    borderlessBakeType = AccessTools.TypeByName("RimExodusBorderless.Patch_SeamGapBake");
+                    borderlessSettingsType = AccessTools.TypeByName("RimExodusBorderless.BorderlessSettings");
+                    borderlessModType = AccessTools.TypeByName("RimExodusBorderless.BorderlessMod");
+                    if (borderlessModType != null) borderlessSettingsField = AccessTools.Field(borderlessModType, "Settings");
+                    if (borderlessSettingsType != null)
+                    {
+                        borderlessMasterField = AccessTools.Field(borderlessSettingsType, "endlessWorldEnabled");
+                        borderlessBakeField = AccessTools.Field(borderlessSettingsType, "seamBakeEnabled");
+                    }
+                }
+
+                var nativeEnabled = false;
+                if (nativeEnabledProperty != null) nativeEnabled = (bool)nativeEnabledProperty.GetValue(null, null);
+                else if (nativeEnabledField != null) nativeEnabled = (bool)nativeEnabledField.GetValue(null);
+
+                var borderlessPresent = borderlessBakeType != null || borderlessModType != null;
+                if (nativeEnabled && borderlessPresent) return true;
+                if (borderlessBakeType == null) return false;
+
+                // Borderless 存在但设置对象/字段读不到（版本字段改动）：保守让位，避免再踩 bug213。
+                if (borderlessModType == null || borderlessSettingsType == null || borderlessSettingsField == null)
+                    return true;
+                var settings = borderlessSettingsField.GetValue(null);
+                if (settings == null) return true;
+                var masterOn = borderlessMasterField == null || (bool)borderlessMasterField.GetValue(settings);
+                var bakeOn = borderlessBakeField == null || (bool)borderlessBakeField.GetValue(settings);
+                return masterOn && bakeOn;
+            }
+            catch
+            {
+                return borderlessBakeType != null || borderlessModType != null || hostBakeExists;
+            }
+        }
+
+        /// <summary>Regenerate 先用真实地形烘焙，所以这里要在 Postfix 之后按 quad 位置 + `terrainGrid`
+        /// 当前值判断（外部 bake 的 Postfix 先还原 topGrid，故外部 owner 生效时在入口让位，不再改顶点）。</summary>
         private static void Postfix(SectionLayer_Terrain __instance)
         {
             if (!installed || broken || !Active) return;
+            if (SeamBackdropOwnedElsewhere())
+            {
+                if (!yieldLogged)
+                {
+                    yieldLogged = true;
+                    Log.Message("[RimExodus.Compat] void water trim yields to seam-gap bake owner (Borderless/RE bake active).");
+                }
+
+                return;
+            }
+
             try
             {
                 var map = mapRef(__instance);
@@ -169,21 +272,51 @@ namespace RimExodusWaves
             }
         }
 
-        /// <summary>把落在虚空格上的水面顶点 alpha 归零（保留几何，只让它在六边形边缘淡出）。</summary>
+        /// <summary>
+        /// 2026-12-15（bug213 根因修复）：按 **quad** 判定：取 quad 6 个索引对应顶点的最小角所属格，
+        /// 只有整格落在 void 的烘焙水面 quad 才把它的顶点 alpha 归零；真实格 quad（哪怕外侧顶点坐标
+        /// 落在相邻 void 格）一律不碰。原版 Terrain/Watergen 每格追加独立 4 顶点、6 索引/quad。
+        /// 旧实现逐顶点用 (int)v.x/(int)v.z 查 void，误伤最后一个真实水面格行 → 1 格 alpha 渐变带。
+        /// </summary>
         private static int FadeVoidWaterAlpha(Map map, LayerSubMesh sub)
         {
             var verts = sub.verts;
+            var tris = sub.tris;
             var colors = sub.colors;
-            if (verts == null || colors == null || colors.Count < verts.Count) return 0;
+            if (verts == null || tris == null || colors == null || colors.Count < verts.Count) return 0;
             var changed = 0;
-            for (var i = 0; i < verts.Count; i++)
+            for (var t = 0; t + 5 < tris.Count; t += 6)
             {
-                var v = verts[i];
-                if (!IsVoidCell(map, v.x, v.z)) continue;
-                var c = colors[i];
-                if (c.a == 0) continue;
-                colors[i] = new Color32(c.r, c.g, c.b, 0);
-                changed++;
+                var minX = float.MaxValue;
+                var minZ = float.MaxValue;
+                var valid = true;
+                for (var k = 0; k < 6; k++)
+                {
+                    var index = tris[t + k];
+                    if (index < 0 || index >= verts.Count)
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    var v = verts[index];
+                    if (v.x < minX) minX = v.x;
+                    if (v.z < minZ) minZ = v.z;
+                }
+
+                if (!valid) continue;
+                var cellX = Mathf.FloorToInt(minX + 0.001f);
+                var cellZ = Mathf.FloorToInt(minZ + 0.001f);
+                if (!IsVoidCell(map, cellX, cellZ)) continue;
+
+                for (var k = 0; k < 6; k++)
+                {
+                    var index = tris[t + k];
+                    var c = colors[index];
+                    if (c.a == 0) continue;
+                    colors[index] = new Color32(c.r, c.g, c.b, 0);
+                    changed++;
+                }
             }
 
             return changed;
@@ -377,7 +510,12 @@ namespace RimExodusWaves
 
         private static bool IsVoidCell(Map map, float x, float z)
         {
-            var cell = new IntVec3((int)x, 0, (int)z);
+            return IsVoidCell(map, Mathf.FloorToInt(x), Mathf.FloorToInt(z));
+        }
+
+        private static bool IsVoidCell(Map map, int x, int z)
+        {
+            var cell = new IntVec3(x, 0, z);
             if (!cell.InBounds(map)) return true;
             TerrainDef def;
             try { def = map.terrainGrid.TerrainAt(cell); }

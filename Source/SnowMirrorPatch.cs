@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using RimExodus;
 using Unity.Collections;
@@ -9,13 +10,20 @@ using Verse;
 namespace RimExodusWaves
 {
     /// <summary>
-    /// 邻图雪层每次 <c>Regenerate</c> 时，临时把宿主图对应格的雪深写进邻图 <c>snowGrid</c>，Postfix 还原。
+    /// legacy 邻图雪镜像回退：邻图雪层每次 <c>Regenerate</c> 时，临时把宿主图对应格的雪深写进邻图
+    /// <c>snowGrid</c>，Postfix 还原。
     ///
-    /// 为什么需要：桥接里的“雪镜像”只在轮到它的时候写一次；之后邻图的天气/地形 tick 一旦触发
-    /// `SectionLayer_Snow.Regenerate`，雪层就会按邻图自己的（0）雪深重建，视觉上白块消失——用户看到的
-    /// “邻图雪一块一块闪烁/逐 chunk 更新”。把镜像挂到每次 Regenerate 上，重建出来的雪层就始终带雪。
+    /// 2026-12-15（bug213）：RE 的 native 邻图渲染 / 全局雪 owner 接管时本类直接让位：
+    ///   - native（<c>SeamlessNativeRendering.Enabled</c>）且存在 <c>SeamSnowOwnerFill</c> /
+    ///     <c>WorldSnowField</c> 时，雪层数据权威归 RE 的世界雪场 + owner fill（渲染由 REF 的
+    ///     SnowPhaseAnchor 烘焙），Waves 再按宿主镜像覆盖会与 RE 在同一 SectionLayer_Snow.Regenerate
+    ///     上争夺雪深，属于重复 owner；
+    ///   - <c>WorldSnowField.Active</c> 为 true 时同样让位；
+    ///   - 无 RE native（legacy 邻图合成）或没有全局雪实现时保留本回退：
+    ///     邻图不被天气 tick / 雪层重建后雪消失时，用宿主雪深临时镜像出雪面（不改存档，Postfix 恢复）。
     ///
-    /// 只对 `Find.CurrentMap` 的邻图、且宿主有雪时生效；不改存档（Postfix 恢复原值）。
+    /// 日志：不再写 %TEMP%\rex-snowmirror.log（原每 300 帧无条件 AppendAllText 已删除）；
+    /// 只保留每张图一次性的 Log.Warning 诊断，不再有文件写入/无门控 IO。
     /// </summary>
     [HarmonyPatch(typeof(SectionLayer_Snow), nameof(SectionLayer_Snow.Regenerate))]
     internal static class Patch_Snow_Regenerate_Mirror
@@ -31,26 +39,63 @@ namespace RimExodusWaves
         [ThreadStatic] private static bool active;
 
         private static readonly HashSet<int> loggedMirror = new HashSet<int>();
-        private sealed class Counters { public int Calls, Linked, Mirrored, NoLink, HostLow, NoCells; }
-        private static readonly Dictionary<int, Counters> counters = new Dictionary<int, Counters>();
-        private static int flushFrame = -100000;
+        private static readonly HashSet<int> loggedNoLink = new HashSet<int>();
 
-        private static void Flush()
+        private static Type nativeType;
+        private static PropertyInfo nativeEnabledProperty;
+        private static FieldInfo nativeEnabledField;
+        private static Type worldSnowType;
+        private static PropertyInfo worldSnowActiveProperty;
+        private static FieldInfo worldSnowActiveField;
+        private static bool snowOwnerTypeExists;
+        private static bool ownerLookupDone;
+
+        /// <summary>
+        /// RE native / 全局雪 owner 是否接管 SectionLayer_Snow 的雪深数据。
+        /// 用反射探测，避免编译期强依赖具体 RE 版本（旧 RE 无这些类型时保持 legacy 回退）。
+        /// </summary>
+        private static bool ExternalSnowOwnerActive()
         {
             try
             {
-                var sb = new System.Text.StringBuilder();
-                foreach (var kv in counters)
-                    sb.Append(kv.Key).Append(":c").Append(kv.Value.Calls).Append("/l").Append(kv.Value.Linked)
-                      .Append("/m").Append(kv.Value.Mirrored).Append("/nl").Append(kv.Value.NoLink)
-                      .Append("/hl").Append(kv.Value.HostLow).Append("/nc").Append(kv.Value.NoCells).Append(' ');
-                System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rex-snowmirror.log"),
-                    DateTime.Now.ToString("HH:mm:ss ") + sb.ToString() + "\n");
-                counters.Clear();
+                if (!ownerLookupDone)
+                {
+                    ownerLookupDone = true;
+                    const BindingFlags staticAny = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+
+                    nativeType = AccessTools.TypeByName("RimExodus.SeamlessNativeRendering");
+                    if (nativeType != null)
+                    {
+                        nativeEnabledProperty = nativeType.GetProperty("Enabled", staticAny);
+                        if (nativeEnabledProperty == null) nativeEnabledField = nativeType.GetField("Enabled", staticAny);
+                    }
+
+                    worldSnowType = AccessTools.TypeByName("RimExodus.WorldSnowField");
+                    if (worldSnowType != null)
+                    {
+                        worldSnowActiveProperty = worldSnowType.GetProperty("Active", staticAny);
+                        if (worldSnowActiveProperty == null) worldSnowActiveField = worldSnowType.GetField("Active", staticAny);
+                    }
+
+                    snowOwnerTypeExists = AccessTools.TypeByName("RimExodus.SeamSnowOwnerFill") != null
+                                          || worldSnowType != null;
+                }
+
+                var nativeEnabled = false;
+                if (nativeEnabledProperty != null) nativeEnabled = (bool)nativeEnabledProperty.GetValue(null, null);
+                else if (nativeEnabledField != null) nativeEnabled = (bool)nativeEnabledField.GetValue(null);
+                if (nativeEnabled && snowOwnerTypeExists) return true;
+
+                if (worldSnowActiveProperty != null) return (bool)worldSnowActiveProperty.GetValue(null, null);
+                if (worldSnowActiveField != null) return (bool)worldSnowActiveField.GetValue(null);
             }
-            catch { }
+            catch
+            {
+                // 反射失败无法确认外部 owner：保持 legacy 行为（不误伤无全局雪的旧环境）。
+            }
+
+            return false;
         }
-        private static readonly HashSet<int> loggedNoLink = new HashSet<int>();
 
         private static Map maxMap;
         private static int maxFrame = -100000;
@@ -60,13 +105,7 @@ namespace RimExodusWaves
         {
             active = false;
             mirrorMap = null;
-            if (Time.frameCount - flushFrame > 300) { flushFrame = Time.frameCount; Flush(); }
-            try
-            {
-                var c = GetCounter(sectionOf(__instance));
-                if (c != null) c.Calls++;
-            }
-            catch { }
+            if (ExternalSnowOwnerActive()) return;
             try
             {
                 var section = SectionRef(__instance);
@@ -76,16 +115,16 @@ namespace RimExodusWaves
                 if (DepthRef == null) return;
 
                 var hostMax = MaxDepth(host);
-                if (hostMax < 0.02f) { var c = GetCounter(section); if (c != null) c.HostLow++; return; }
+                if (hostMax < 0.02f) return;
                 if (!SeamlessTileGraph.TryGetNeighborLink(host, map, out var info))
                 {
-                    { var c = GetCounter(section); if (c != null) c.NoLink++; }
                     if (loggedNoLink.Add(map.uniqueID))
                     {
                         var are = SeamlessTileGraph.AreNeighbors(host, map);
                         Log.Warning("[RimExodus.Compat] snow mirror: no link host=" + host.uniqueID + " map=" + map.uniqueID
                             + " areNeighbors=" + are + " generating=" + IncrementalMapGenerator.IsGenerating(map));
                     }
+
                     return;
                 }
 
@@ -121,7 +160,6 @@ namespace RimExodusWaves
 
                 mirrorMap = map;
                 active = savedCells.Count > 0;
-                { var c = GetCounter(section); if (c != null) { c.Linked++; if (active) c.Mirrored++; else c.NoCells++; } }
                 if (active && loggedMirror.Add(map.uniqueID))
                     Log.Warning("[RimExodus.Compat] snow mirror active: map=" + map.uniqueID + " offset=" + offset
                         + " cells=" + savedCells.Count + " hostMax=" + hostMax);
@@ -145,16 +183,6 @@ namespace RimExodusWaves
             catch
             {
             }
-        }
-
-        private static Section sectionOf(SectionLayer __instance) { try { return SectionRef(__instance); } catch { return null; } }
-
-        private static Counters GetCounter(Section section)
-        {
-            var map = section == null ? null : section.map;
-            if (map == null) return null;
-            if (!counters.TryGetValue(map.uniqueID, out var c)) { c = new Counters(); counters[map.uniqueID] = c; }
-            return c;
         }
 
         private static float MaxDepth(Map map)
@@ -182,6 +210,7 @@ namespace RimExodusWaves
                     maxValue = 0f;
                 }
             }
+
             return maxValue;
         }
     }

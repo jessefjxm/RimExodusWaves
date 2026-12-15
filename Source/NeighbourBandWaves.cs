@@ -10,12 +10,14 @@ using Verse;
 namespace RimExodusWaves
 {
     /// <summary>
-    /// 邻图的六边形裁切带补浪（2026-12-05 19:4x，诊断驱动）。
+    /// 邻图的六边形裁切带补浪（2026-12-05 19:4x，诊断驱动；2026-12-15 起保留为 legacy 回退）。
     ///
-    /// 【为什么要它】诊断（`SeamDiagnostics`）在【海边2】实测：当前图 20 498 个 `dontRender` 格，
-    /// 画出来的邻图各 20 480 个——每条六边形边外侧都有 1–2 格不属于任何图的浪面。
-    /// 当前图那一圈由 `WaveBackdropOverlay` 补；**邻图那一圈没人补**，于是缝的一侧是完全没有浪的平水
-    /// （用户 2026-12-05 截图 1）。这里补上。
+    /// 【适用范围】只在 legacy 邻图桥（WaveLayerBridge → WaveClip.DrawSection）里被调用/挂钩；
+    /// native 邻图渲染（nativeNeighborRendering=true）下 REF 逐图原生绘制所有 SectionLayer，本类不可达。
+    /// （当前图那一圈自绘补浪的 WaveBackdropOverlay / SeamGapSea 已归档移除，接缝视觉由 Borderless/RE 接缝栈负责。）
+    ///
+    /// 【为什么要它（legacy）】诊断在【海边2】实测：当前图 20 498 个 `dontRender` 格，邻图各 20 480 个——
+    /// 每条六边形边外侧都有 1–2 格不属于任何图的浪面，邻图那一圈没人补，缝的一侧是完全没有浪的平水。
     ///
     /// 【做法】挂在 `WaveClip.DrawSection` 的 postfix（它本来就按「邻图 × 段 × 层」被逐次调用）：
     /// 只处理浪层，取该邻图**本段**的裁切带格子，逐角点从**同一段的浪层顶点**抄 alpha/颜色
@@ -48,6 +50,7 @@ namespace RimExodusWaves
             new Dictionary<int, Dictionary<Section, List<IntVec3>>>();
 
         // dev 诊断（`%TEMP%\rex-waveprobe` 门控）：邻图浪层到底有没有几何、可见不可见。
+#if RIMEXODUS_DEV_PROBES
         private static readonly AccessTools.FieldRef<Section, List<SectionLayer>> probeLayersRef =
             AccessTools.FieldRefAccess<Section, List<SectionLayer>>("layers");
 
@@ -58,9 +61,10 @@ namespace RimExodusWaves
 
         private static void ProbeWavesLayer(Map neighbour, Section section, IntVec3 offset, SectionLayer layer)
         {
-            if (!ProbeOn || neighbour == null || section == null || layer == null) return;
+            if (neighbour == null || section == null || layer == null) return;
             if (layer.GetType() != typeof(SectionLayer_Terrain)) return;
             if (UnityEngine.Time.frameCount - probeFrame < 60) return;
+            if (!ProbeOn) return;
             probeFrame = UnityEngine.Time.frameCount;
             try
             {
@@ -91,6 +95,7 @@ namespace RimExodusWaves
             {
             }
         }
+#endif
 
         internal static void Install(Harmony harmony)
         {
@@ -114,9 +119,10 @@ namespace RimExodusWaves
         }
 
         /// <summary>
-        /// 默认**关**：2026-12-05 19:4x 实测它会把静止帧率拉到 27 fps、横扫 14 fps
-        /// （每帧对每个邻图/段/层都要重建并 Submit 网格，反射开销无法承受）。
-        /// 等改成"命令实例缓存 + 只提交一次"再打开。
+        /// 开关 `neighbourBandWaves`（**默认 true**；旧注释误写"默认关"，2026-12-15 修正）。
+        /// 仅 legacy 邻图桥内生效（native 邻图渲染下不调用本类）。2026-12-05 19:4x 实测它会把静止帧率拉到
+        /// 27 fps、横扫 14 fps（每帧对每个邻图/段/层都重建并 Submit 网格）；后改成命令实例缓存 + 只提交一次。
+        /// 若 legacy 下再遇性能问题优先关它。
         /// </summary>
         private static bool Active => WavesCompatMod.Settings != null && WavesCompatMod.Settings.neighbourBandWaves;
 
@@ -126,15 +132,9 @@ namespace RimExodusWaves
         private static void Postfix(SeamlessTileRenderer renderer, Map neighbour, IntVec3 offset, Section section,
             SectionLayer layer, Matrix4x4 matrix)
         {
-            // 2026-12-06：邻图 ↔ 偏移的注册表**无条件**记录（不受开关影响）。
-            // `SeamGapSea` 要用它把缝格投影进邻图坐标系取样，才能拿到"真正的浪场数值"。
-            if (neighbour != null)
-            {
-                SeamGapSea.RegisterNeighbour(neighbour, offset);
-            }
-
+#if RIMEXODUS_DEV_PROBES
             ProbeWavesLayer(neighbour, section, offset, layer);
-
+#endif
             if (!Active || renderer == null || neighbour == null || section == null || layer == null) return;
             // 2026-12-06：浪层**和**水面层（Watergen）都复制 —— 缝里要的是"邻图自己的水+浪"，
             // 而不是 Borderless 平铺的那层没有涟漪的水。

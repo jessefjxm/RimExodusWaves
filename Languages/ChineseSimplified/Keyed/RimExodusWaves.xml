@@ -17,19 +17,13 @@
   <RimExodusWaves_DrawNeighborShadowsTip>用 MapDrawCapture 捕获 SchattenSchicht / LiveSchatten 的绘制，带到邻图上（装了 WR 才生效）。</RimExodusWaves_DrawNeighborShadowsTip>
   <RimExodusWaves_ShoreBeyond>图外岸线由邻图回答（Waves）</RimExodusWaves_ShoreBeyond>
   <RimExodusWaves_ShoreBeyondTip>通过 WavesApi.AddShoreBeyondMap：图外每一格向相邻地图查询真实的岸线数据（休眠邻图也回答）。</RimExodusWaves_ShoreBeyondTip>
-  <RimExodusWaves_WaveInVoid>接缝缝隙里也画浪</RimExodusWaves_WaveInVoid>
-  <RimExodusWaves_WaveInVoidTip>没有任何地图覆盖的格（地图方框之间的接缝）由 RimExodus 补上水面；开这个再按同一套距离场补一层 Waves 自己的浪层，缝里就不会是一块静止的水。</RimExodusWaves_WaveInVoidTip>
   <RimExodusWaves_HideVoidShadow>接缝不再画虚空暗影</RimExodusWaves_HideVoidShadow>
   <RimExodusWaves_HideVoidShadowTip>地图六边形裁切掉的那 1–2 格会画一块近黑的占位暗影，它压在水面和浪面之上，表现为接缝边上的暗带。关掉它，补画出来的海水和浪就露出来了。</RimExodusWaves_HideVoidShadowTip>
   <RimExodusWaves_SeamRingWaves>六边形边缘也画浪</RimExodusWaves_SeamRingWaves>
   <RimExodusWaves_SeamRingWavesTip>地图被裁成六边形后，边上那 1–2 格在浪层里被当成陆地，于是沿边一条没有浪的平带。开启后浪层把这几格按海水处理（地形本身不动，六边形形状不变）。</RimExodusWaves_SeamRingWavesTip>
   <RimExodusWaves_ClipFade>波浪重叠淡出：{0} 格</RimExodusWaves_ClipFade>
-  <RimExodusWaves_SeamBandWaves>六边形边缘也画浪</RimExodusWaves_SeamBandWaves>
-  <RimExodusWaves_SeamBandWavesTip>每张图被裁成六边形时，边缘那 1–2 格在浪层里算陆地，于是沿边一条没有浪的平带。开启后逐顶点抄取紧邻的真实浪面数据来画这几格，接缝就和同一片海连起来了（不动地形，六边形形状不变）。</RimExodusWaves_SeamBandWavesTip>
   <RimExodusWaves_VoidAsSea>六边形外按海处理（去掉假海岸）</RimExodusWaves_VoidAsSea>
   <RimExodusWaves_VoidAsSeaTip>Waves 的岸线场只认两种海水地形，RimExodus 裁六边形留下的 void 格会被当成陆地，于是沿每条六边形边都画出一圈假海岸（看起来一半是水面、一半是波浪）。开启后岸线场把「最近的真实地形是海」的 void 格算成海，浪面自然铺过接缝；不改地形，也不影响寻路。</RimExodusWaves_VoidAsSeaTip>
   <RimExodusWaves_DebugLog>诊断日志（每 300 帧一条）</RimExodusWaves_DebugLog>
   <RimExodusWaves_DebugLogTip>在 Player.log 里记录邻图收集统计，排查用。</RimExodusWaves_DebugLogTip>
-  <RimExodusWaves_DrawNeighborClouds>邻图云影（Dynamic Atmosphere）</RimExodusWaves_DrawNeighborClouds>
-  <RimExodusWaves_DrawNeighborCloudsTip>DA 只给当前图画地图云影。开启后按每张可见邻图自己的方框重放一次，切焦点时云不再变。</RimExodusWaves_DrawNeighborCloudsTip>
 </LanguageData>

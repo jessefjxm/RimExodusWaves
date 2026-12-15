@@ -12,6 +12,10 @@
     <Configurations>Debug;Release</Configurations>
     <Platforms>AnyCPU</Platforms>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <!-- dev 探针默认不进生产构建：只有显式 -p:DevProbes=true 时才定义
+         RIMEXODUS_DEV_PROBES，把 Dev*.cs / SeamDiagnostics / Patch_Root_Update_PerfFlush
+         / 完整 PerfProbe 编进来做实机验收（照 RimExodusBorderless.csproj 的约定）。 -->
+    <DefineConstants Condition="'$(DevProbes)' == 'true'">$(DefineConstants);RIMEXODUS_DEV_PROBES</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup>

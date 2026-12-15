@@ -10,7 +10,14 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 本包按**类型名**把这些层补进 RimExodus 自己的邻图合成管线（`SeamlessTileRenderer.CollectLayer`），
 平移矩阵、renderQueue 排序、深度分组全部沿用主 mod 的实现；不改任何上游 mod 的文件。
 
-> 一句话：RimExodus 让**地图**连起来；本包让**地图上的视觉层**也连起来。
+> **2026-12-15 现状**：1.7 默认的 **native 邻图渲染**（`nativeNeighborRendering=true`）由
+> RimExodus Framework 对每张可见图直接 `DrawMapMesh`，所有 `SectionLayer`（浪/河/雪）本来就都会画，
+> 因此下面的邻图桥（`WaveLayerBridge` / `WaveClip` / `WaveCoverage` / `NeighbourBandWaves`）在 native 下
+> 不再被调用，只保留为 legacy 回退；native 下真正生效的是世界坐标 UV（`WaveUvSeam` / `RiverUvSeam`）、
+> `VoidSeaField`（void 当海）、`ShoreBeyond`（图外岸线）、`WaveEdgeTrim`（地图边界白线）、
+> `VoidShadowHide` 与让位后的 `VoidWaterQuadTrim` / `SnowMirrorPatch`。详见 `docs/design/rimworldwaves-compat.md`。
+
+> 一句话：RimExodus 让**地图**连起来；本包让**地图上的视觉层**也连起来（native 下由原生逐图渲染承接）。
 
 **依赖**：Harmony → RimExodus Framework → RimExodus — Seamless World → RimWorld: Waves → 本包（`RimExodus.WavesCompat`）。
 可选：Living Waters（河流）、Weather Reimagined（雪檐）。**支持** 1.7。
@@ -46,7 +53,7 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 
 **不在名单里的层，一律只有当前地图有。** 这是所有"只画当前地图"现象的同一个根。
 
-## 二、怎么补
+## 二、怎么补（legacy 邻图桥；native 邻图渲染下不可达，仅作回退）
 
 `WaveLayerBridge`（Postfix 挂在 `CollectNeighborLayers`）对每个邻图 section：
 
@@ -77,7 +84,11 @@ Waves 只在当前地图内建距离场；图外默认"远离海的干燥陆地"
 2. 没覆盖到时，读地图自己的 `NeighborLink` 表（`MapParent_SeamlessTile.neighbors` /
    `SeamlessTileManager.neighbors`，都是公开字段），**休眠图也回答**——否则边界会被当成海岸。
 
-## 三·三、重叠地图：浪面按“实际覆盖”裁剪（2026-12，v1.7.0）
+## 三·三、重叠地图：浪面按“实际覆盖”裁剪（2026-12，v1.7.0；仅 legacy 邻图桥）
+
+> 2026-12-15：native 邻图渲染逐图原生绘制所有层，不再走 legacy 桥；本节保留给 legacy 回退。
+> 同一轮清理已归档移除仅 legacy 钩子上、默认关或历史失败的自绘补丁
+> `WaveBackdropOverlay` / `SeamGapSea` / `VoidRingWater` / `CloudShadowBridge` / `HostOverlapClip`。
 
 RimExodus 的六边形世界里相邻地图不是边贴边，而是**大面积重叠**（实测 offset=(-119,-178)、(94,-194)…，
 重叠 30–156 格）。主 mod 对不透明层无所谓，但本包补的浪面是**半透明**的：重叠区被画两遍，边界处突变 →
@@ -127,16 +138,25 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 
 | 设置 | 默认 | 作用 |
 |---|---|---|
-| 邻图波浪（Waves） | 开 | Waves 浪面补到邻图 |
-| 波浪 / 河流 UV 用世界坐标 | 开 | 消除接缝处浪纹/河面纹理跳变的白线（Waves + LW 本地 UV → 世界 UV） |
-| 邻图河流（Living Waters） | 开 | 河流 / 湖泊水面层 |
-| 邻图积雪（原版雪层） | 开 | 雪层补收 + 邻图无雪数据时临时镜像宿主雪深 |
-| 邻图雪檐（WR） | 开 | `SnowOnTrees.TraufenSchicht` |
-| 邻图阴影（WR） | 开 | `SchattenSchicht` / `LiveSchatten` 的 DrawLayer 捕获 |
-| 图外岸线由邻图回答（Waves） | 开 | beyond-map 提供者，休眠邻图也回答 |
-| 诊断日志 | 关 | 每 300 帧一条统计（注意：Waylith 的日志文件只落 WARN/ERROR，`Log.Message` 要在游戏内日志窗口看） |
+| 邻图波浪（Waves） | 开 | **仅 legacy**：Waves 浪面补到邻图（native 下由 REF 原生绘制，开关不影响画面） |
+| 波浪 / 河流 UV 用世界坐标 | 开 | 消除接缝处浪纹/河面纹理跳变的白线（Waves + LW 本地 UV → 世界 UV；native 下仍生效） |
+| 邻图河流（Living Waters） | 开 | **仅 legacy**：河流 / 湖泊水面层 |
+| 邻图积雪（原版雪层） | 开 | **仅 legacy**：雪层补收 + 邻图无雪数据时临时镜像宿主雪深（native+RE 全局雪下 `SnowMirrorPatch` 自动让位） |
+| 邻图雪檐（WR） | 开 | **仅 legacy**：`SnowOnTrees.TraufenSchicht` |
+| 邻图阴影（WR） | 开 | **仅 legacy**：`SchattenSchicht` / `LiveSchatten` 的 DrawLayer 捕获 |
+| 图外岸线由邻图回答（Waves） | 开 | beyond-map 提供者，休眠邻图也回答（native 下仍生效） |
+| 浪面重叠裁剪 / 重叠淡出 | 开/0 | **仅 legacy**：按实际覆盖裁剪重叠区浪面 |
+| 邻图六边形补浪（`neighbourBandWaves`） | 开 | **仅 legacy**：补邻图裁切带浪面 |
+| void 当海（`voidAsSea`） | 开 | 岸线场把「最近实例地形是海」的 void 当海，去掉六边形边假海岸（native 下仍生效） |
+| 隐藏空洞暗影（`hideVoidShadow`） | 关（用户旧配置为开） | 禁用接缝 void 格 `MatBases.ShadowMask` 子网格；Borderless 同名补丁默认关且漏家园图，当前由本包承担 |
+| 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效） |
+| void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
+| 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
-## 五、已验证 / 限制（2026-12-02 实机）
+> 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
+> 旧 Config XML 里残留的同名节点会被 RimWorld 的 `Scribe_Values.Look` 按名读取时安全忽略。
+
+## 五、已验证 / 限制（2026-12-02 实机；2026-12-15 bug213 更新）
 
 **已验证**
 
@@ -148,10 +168,11 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 **限制（重要）**
 
 1. **邻图可能没有自己的雪数据（`snowGrid` 是 0）**：RimExodus 降频会让邻居的天气/积雪慢 N 倍，
-   全速 tick 已归 **Borderless**（`Source/TickWhitelist.cs`）；本包只负责"有雪就画出来"。
-   2026-12-02 实测降频下邻图 `snowGrid` 全 0，所以本包 v1.2 用**临时镜像**兜底：重建邻图某个 section 的雪层之前，把宿主图对应格（按 `offset` 对齐）
-   的雪深临时写进邻图 `snowGrid`，`Regenerate()` 之后**原样还原**——不改存档、不留副作用；
-   每个 section 最多每 120 帧重建一次，每帧最多 8 个 section。邻图自己有真实雪（`TotalDepth > 0.5`）时不镜像。
+   全速 tick 已归 **Borderless**（`Source/TickWhitelist.cs`）；native+RE 全局雪（`SeamSnowOwnerFill` /
+   `WorldSnowField`）接管雪深权威时，本包的 `SnowMirrorPatch` 会自动让位，不再用宿主镜像覆盖邻图雪深；
+   只在 legacy / 无全局雪环境保留**临时镜像**兜底（重建邻图 section 雪层前临时写宿主雪深、`Regenerate()` 后
+   原样还原，不改存档；每 section 最多每 120 帧重建一次，邻图自己有真实雪时不镜像）。
+   **不会**再无条件写 `%TEMP%\rex-snowmirror.log`（诊断统一受 `debugLog` 门控）。
 2. **天气（下雨/下雪/雾）是 `SkyOverlay`**：`CameraDriver.Update → Find.CurrentMap.weatherManager.DrawAllWeather()`，
    只画当前地图的天空；native 渲染也救不了。这是引擎设计，不是本包能修的。
 3. **Quiet Wonders 的粒子是 FleckSystem**：`Map.MapUpdate` 里 `flecks.FleckManagerDraw()`，
@@ -164,18 +185,37 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 ```powershell
 cd src\RimExodusWaves\Source
 dotnet build RimExodusWaves.csproj -c Release -p:NuGetAudit=false
+# dev 探针（DevCameraPin / PanSweep / SeamDiagnostics / DevLayerToggles / 完整 PerfProbe）只在需要实机 A/B 或性能闸门时编入：
+dotnet build RimExodusWaves.csproj -c Release -p:DevProbes=true -p:NuGetAudit=false
 ```
 
 默认引用：游戏根目录（可用 `-p:RimWorldDir=` 覆盖）、工坊 Harmony `2009463077`、
 RimExodus `3790423611`、Waves `3831078430`。产物 `1.7/Assemblies/RimExodusWaves.dll`，
 装机目录 `RimWorld\Mods\RimExodusWaves`。
 
+发布构建不含 `RIMEXODUS_DEV_PROBES`：无 dev 探针类型、无 `%TEMP%` 门控读写、无每帧 `File.Exists`/`rectprobe`；`PerfProbe` 在发布版里只是无副作用 stub。
+
+### 2026-12-15 bug213 修复
+
+- 根因：`VoidWaterQuadTrim.FadeVoidWaterAlpha` 旧实现**逐顶点**用 `(int)v.x,(int)v.z` 判 void，
+  把真实边界水面最后一格 quad 的外侧顶点 alpha 归零 → native+Borderless 下接缝出现 1 格高黑色细带。
+- 修法：`FadeVoidWaterAlpha` 改为**按 quad** 取最小角格判定，只对整格 void 的 quad 归零；
+  同时 `VoidWaterQuadTrim` 在 RE 自带接缝烘焙 / native+Borderless / Borderless `SeamGapBake` 生效时
+  整个 Postfix 让位（保留 legacy/无 Borderless 回退）。用户现有 `trimVoidWater=true` 默认配置无需修改。
+- 实机验收：`bug213.rws` 全量 67 mod 同机位 1080p 接缝黑带消失（暗像素 14→0）；
+  bug211 雪档回归 `snow mirror` 已让位、邻图雪正常；`%TEMP%` 不再生成 `rex-seam.txt.rectprobe` /
+  `rex-snowmirror.log` / `rex-snow.log`。
+
 ## 七、English summary
 
-Makes per-map visual layers of neighbouring maps visible through RimExodus's neighbour composite:
-waves (RimWorld: Waves), rivers (Living Waters), snow (vanilla) and snow eaves (Weather Reimagined),
-plus a WavesApi.AddShoreBeyondMap provider that answers "what is beyond the map edge" from the
-neighbouring map's own shore field (live or dormant). Weather SkyOverlays (rain/snowfall/fog) remain
-current-map-only by engine design. The throttled-map tick whitelist that keeps neighbour weather, snowfall
-and lake ice running now lives in RimExodus Borderless; without real snow data this pack only mirrors the
-host map's depth for rendering.
+Under RimExodus's 1.7 **native neighbour rendering** (`nativeNeighborRendering=true`, the default),
+REF draws every visible map's own `SectionLayer`s, so the legacy neighbour-layer bridge
+(`WaveLayerBridge` / `WaveClip` / `WaveCoverage` / `NeighbourBandWaves`) is kept only as a fallback.
+What remains active in native mode is the Waves/Living Waters world-space UV fixes, the
+`WavesApi.AddShoreBeyondMap` provider, `VoidSeaField` (void-as-sea for shore fields), `WaveEdgeTrim`
+(map-edge wave alpha fix), and `VoidShadowHide`. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap
+bake under native+Borderless (and its legacy fallback now fades only full-void quads, fixing the bug213
+boundary-water black band); `SnowMirrorPatch` yields to RE's native/global snow owner. Weather
+SkyOverlays (rain/snowfall/fog) remain current-map-only by engine design. The throttled-map tick
+whitelist that keeps neighbour weather, snowfall and lake ice running now lives in RimExodus Borderless.
+Dev probes are compiled only with `-p:DevProbes=true`; release builds contain no `%TEMP%` probe IO.

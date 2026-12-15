@@ -10,6 +10,9 @@ namespace RimExodusWaves
     /// <summary>
     /// 按“浪面网格实际画出来的格子”判断覆盖，而不是按整张地图矩形。
     ///
+    /// 服务 legacy 邻图桥的 WaveClip/NeighbourBandWaves（native 邻图渲染下不参与；Clear 仍被
+    /// WaveEdgeTrim / VoidWaterQuadTrim 调用来让旧缓存失效）。
+    ///
     /// v1.6.0 用宿主/邻图的**地图矩形**当遮罩，实机大面积露原版水、接缝黑底——因为地图矩形里
     /// 并不是每格都有浪（宿主不一定画、邻图自己的浪也可能被裁掉）。这里改成读
     /// <see cref="SectionLayer_Waves"/> 的子网格：某个 quad 的 4 个顶点颜色 alpha 里有任何一个 &gt; 3/255，

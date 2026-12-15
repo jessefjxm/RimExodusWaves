@@ -1,3 +1,4 @@
+#if RIMEXODUS_DEV_PROBES
 using System.IO;
 using HarmonyLib;
 using RimWorldWaves;
@@ -67,3 +68,4 @@ namespace RimExodusWaves
         }
     }
 }
+#endif

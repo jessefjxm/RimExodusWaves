@@ -24,7 +24,8 @@ namespace RimExodusWaves
     ///
     /// 注意：
     ///   - LW 不存在时 TryPatch 直接返回（本包不依赖 LW）；
-    ///   - LW 若在本包之后加载，PatchAll 时拿不到类型——桥接每帧会再试一次（幂等）；
+    ///   - LW 若在本包之后加载，PatchAll 时拿不到类型——legacy 桥接（WaveLayerBridge.Collect）每帧会再试一次
+    ///     （幂等）；native 邻图渲染下桥接不可达，此重试不会触发（已知限制，确保 Waves 在 LW 之后加载）；
     ///   - <c>FloodVertex</c> 里的内联 UV（洪水/积水层，与 Body/Silt 同一个子网格）没有被改，
     ///     洪水格在接缝处仍可能有轻微跳变（临时层，先接受）；
     ///   - 部分湖泊层使用 `RiverMaterials.WindDirectionFor(map)` 的**每图风向**，风向不同时

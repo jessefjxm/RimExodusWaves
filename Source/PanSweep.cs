@@ -1,3 +1,4 @@
+#if RIMEXODUS_DEV_PROBES
 using System;
 using System.Globalization;
 using System.IO;
@@ -117,3 +118,4 @@ namespace RimExodusWaves
         private static float startTime = -1f;
     }
 }
+#endif

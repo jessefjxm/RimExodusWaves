@@ -14,7 +14,7 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 > RimExodus Framework 对每张可见图直接 `DrawMapMesh`，所有 `SectionLayer`（浪/河/雪）本来就都会画，
 > 因此下面的邻图桥（`WaveLayerBridge` / `WaveClip` / `WaveCoverage` / `NeighbourBandWaves`）在 native 下
 > 不再被调用，只保留为 legacy 回退；native 下真正生效的是世界坐标 UV（`WaveUvSeam` / `RiverUvSeam`）、
-> `VoidSeaField`（void 当海）、`ShoreBeyond`（图外岸线）、`WaveEdgeTrim`（地图边界白线）与让位后的
+> `VoidSeaField`（void 当海）、`ShoreBeyond`（图外岸线）、`WaveEdgeTrim`（地图边界白线；native+voidAsSea 下保留接缝带海水 void 浪，见 §四）与让位后的
 > `VoidWaterQuadTrim` / `SnowMirrorPatch`。详见 `docs/design/rimworldwaves-compat.md`。
 > 原 `VoidShadowHide`（`hideVoidShadow`）已于 2026-12-15 测试后退役删除（当前 native+Borderless 下无可观测作用）。
 
@@ -154,7 +154,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | 浪面重叠裁剪 / 重叠淡出 | 开/0 | **仅 legacy**：按实际覆盖裁剪重叠区浪面 |
 | 邻图六边形补浪（`neighbourBandWaves`） | 开 | **仅 legacy**：补邻图裁切带浪面 |
 | void 当海（`voidAsSea`） | 开 | 岸线场把「最近实例地形是海」的 void 当海，去掉六边形边假海岸（native 下仍生效） |
-| 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效） |
+| 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效）；2026-12-16 起 native+`voidAsSea` 下保留「接缝带海水 void」浪顶点，只裁方框边/陆 void/未覆盖 void；`trimWaveAtMapEdge=false` 仍整体旁路 |
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
 | DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
@@ -162,6 +162,15 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
+> **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
+> 六边形接缝带里“近本图海洋、且被直接邻居海洋覆盖”的 void 格（如 host 海洋结束后的 1 格接缝带）浪被抹掉，露出原始海面
+> 紫灰带（SmoothTerrain ON/OFF 同样；`trimWaveAtMapEdge=False` 时消失）。现在仅当 **native active + `voidAsSea` 开** 且
+> 顶点所在 void 格满足：本图 Chebyshev ≤3 内有真实海水（`WaterOceanDeep`/`WaterOceanShallow`，不含陆地/沼泽）且被某直接邻居
+> 真实海水覆盖时，**保留原 alpha**（按 cell 缓存，每 cell 最多一次 7×7+邻图检查）；方框边 `onEdge` 白线、陆 void、未被
+> 邻图海水覆盖的 void、legacy/native off、`voidAsSea` 关仍归零；`trimWaveAtMapEdge=false` 仍整体旁路（方框边白线也会回来）。
+> `WaveCoverage.Clear()` / `sub.finalized=false; FinalizeMesh(Colors)` 仅在本次有顶点 alpha 实际变化时执行；非 void 顶点不动；
+> `WaveClip`/legacy 桥路径不变。
+>
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
 > 旧 Config XML 里残留的同名节点会被 RimWorld 的 `Scribe_Values.Look` 按名读取时安全忽略。
 > 同日 `隐藏空洞暗影（hideVoidShadow / VoidShadowHide）` 也已退役删除：当前 native+Borderless 全量档同机位
@@ -382,7 +391,10 @@ REF draws every visible map's own `SectionLayer`s, so the legacy neighbour-layer
 (`WaveLayerBridge` / `WaveClip` / `WaveCoverage` / `NeighbourBandWaves`) is kept only as a fallback.
 What remains active in native mode is the Waves/Living Waters world-space UV fixes, the
 `WavesApi.AddShoreBeyondMap` provider, `VoidSeaField` (void-as-sea for shore fields) and `WaveEdgeTrim`
-(map-edge wave alpha fix). `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
+(map-edge wave alpha fix; since 2026-12-16 under native + `voidAsSea` it keeps wave alpha for seam-band ocean
+void cells near own ocean and covered by a direct neighbour's real ocean, while still trimming box edges, land
+void and uncovered void; legacy/native-off and `voidAsSea`-off keep the old trim-all-void behaviour).
+`VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
 no visible difference under native+Borderless; Borderless keeps its own experimental `Patch_HideHoleShadow`
 off by default. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap
 bake under native+Borderless (and its legacy fallback now fades only full-void quads, fixing the bug213

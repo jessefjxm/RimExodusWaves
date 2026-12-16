@@ -23,8 +23,15 @@ namespace RimExodusWaves
     ///   - InvalidatePrefix 清空 Seen，保证设置变化后新状态正常重扫；
     ///   - FogColorChanger 缺失/签名不符只 Log.WarningOnce 并置 inactive（零行为）；Prefix 内 try/catch 绝不破坏游戏。
     ///
+    /// 2026-12-16：工坊 FogColorChanger 更新为每图 Field.HasUpdated（移除 lastMap），已原生解决多图重扫问题；
+    /// 本类据此分三种模式：
+    ///   - legacy：旧版有 lastMap → 照旧绑定 Update/Invalidate 性能前缀（fogColorHotfix 仅对旧版有效）；
+    ///   - native：新版无 lastMap 且 Field.HasUpdated 存在 → 不装旧前缀，Log.Message 一次（不再 WARN mismatch）；
+    ///   - absent：FogColorChanger 缺失/签名不符 → WarningOnce 一次、零行为。
+    /// 雾色接缝连续修复由独立的 FogColorSeamCompat 承接（新旧版皆可用）。
+    ///
     /// 绑定延迟到 WeatherCompatBootstrap 首次 Game.UpdatePlay；安装后 Installed=true（缺 mod 也 true，
-    /// 避免 bootstrap 卡住），Bound 表示实际补丁成功。
+    /// 避免 bootstrap 卡住），Bound 表示旧版性能补丁是否实际挂上。
     /// </summary>
     internal static class FogColorCompat
     {
@@ -35,6 +42,8 @@ namespace RimExodusWaves
 
         internal static bool Installed { get; private set; }
         internal static bool Bound { get; private set; }
+        /// <summary>legacy（旧版性能热修已绑）| native（新版自带每图状态，旧热修退役）| absent（缺失/不匹配）。</summary>
+        internal static string Mode { get; private set; } = "absent";
 
         private static FieldInfo lastMapField;
         private static readonly HashSet<int> Seen = new HashSet<int>();
@@ -44,7 +53,7 @@ namespace RimExodusWaves
             var setting = false;
             try { setting = WavesCompatMod.Settings != null && WavesCompatMod.Settings.fogColorHotfix; }
             catch { }
-            return "fogInstalled=" + Installed + " fogBound=" + Bound + " fogSetting=" + setting;
+            return "fogInstalled=" + Installed + " fogBound=" + Bound + " fogMode=" + Mode + " fogSetting=" + setting;
         }
 
         internal static void Install(Harmony harmony)
@@ -56,6 +65,7 @@ namespace RimExodusWaves
                 if (harmony == null)
                 {
                     Bound = false;
+                    Mode = "absent";
                     Log.WarningOnce("[RimExodus.Compat] fog color compat: absent (no Harmony instance); inactive.", WarnFailedId);
                     return;
                 }
@@ -63,6 +73,7 @@ namespace RimExodusWaves
                 if (fcc == null)
                 {
                     Bound = false;
+                    Mode = "absent";
                     Log.WarningOnce("[RimExodus.Compat] fog color compat: absent (FogColorChanger assembly not loaded); setting="
                         + SettingText() + " native=" + NativeActive() + "; inactive.", WarnAbsentId);
                     return;
@@ -71,6 +82,7 @@ namespace RimExodusWaves
                 if (type == null)
                 {
                     Bound = false;
+                    Mode = "absent";
                     Log.WarningOnce("[RimExodus.Compat] fog color compat: absent (FogColorChanger.LocalRockFog not found); setting="
                         + SettingText() + " native=" + NativeActive() + "; inactive.", WarnTypeId);
                     return;
@@ -78,31 +90,57 @@ namespace RimExodusWaves
                 var update = AccessTools.Method(type, "Update", new[] { typeof(Map) });
                 var invalidate = AccessTools.Method(type, "Invalidate", Type.EmptyTypes);
                 var lastMap = AccessTools.Field(type, "lastMap");
-                if (update == null || invalidate == null || lastMap == null)
+                var fieldType = type.GetNestedType("Field", BindingFlags.NonPublic | BindingFlags.Public);
+                var hasUpdated = fieldType?.GetField("HasUpdated", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+                if (lastMap != null)
                 {
-                    Bound = false;
-                    Log.WarningOnce("[RimExodus.Compat] fog color compat: absent (LocalRockFog.Update/Invalidate/lastMap signature mismatch: update="
-                        + (update != null) + " invalidate=" + (invalidate != null) + " lastMap=" + (lastMap != null)
-                        + "); setting=" + SettingText() + " native=" + NativeActive() + "; inactive.", WarnSignatureId);
+                    // 旧版 FogColorChanger（≤ 2026-12-15）：保留性能热修。
+                    if (update == null || invalidate == null)
+                    {
+                        Bound = false;
+                        Mode = "absent";
+                        Log.WarningOnce("[RimExodus.Compat] fog color compat: absent (legacy LocalRockFog.Update/Invalidate mismatch: update="
+                            + (update != null) + " invalidate=" + (invalidate != null)
+                            + "); setting=" + SettingText() + " native=" + NativeActive() + "; inactive.", WarnSignatureId);
+                        return;
+                    }
+                    lastMapField = lastMap;
+                    harmony.Patch(update, prefix: new HarmonyMethod(AccessTools.Method(typeof(FogColorCompat), nameof(UpdatePrefix)))
+                    {
+                        priority = Priority.First
+                    });
+                    harmony.Patch(invalidate, prefix: new HarmonyMethod(AccessTools.Method(typeof(FogColorCompat), nameof(InvalidatePrefix)))
+                    {
+                        priority = Priority.First
+                    });
+                    Bound = true;
+                    Mode = "legacy";
+                    Log.Message("[RimExodus.Compat] fog color compat: bound legacy performance hotfix (owner=RimExodus.WavesCompat, Priority.First); setting="
+                        + SettingText() + " native=" + NativeActive());
                     return;
                 }
 
-                lastMapField = lastMap;
-                harmony.Patch(update, prefix: new HarmonyMethod(AccessTools.Method(typeof(FogColorCompat), nameof(UpdatePrefix)))
+                if (update != null && invalidate != null && hasUpdated != null)
                 {
-                    priority = Priority.First
-                });
-                harmony.Patch(invalidate, prefix: new HarmonyMethod(AccessTools.Method(typeof(FogColorCompat), nameof(InvalidatePrefix)))
-                {
-                    priority = Priority.First
-                });
-                Bound = true;
-                Log.Message("[RimExodus.Compat] fog color compat: bound (owner=RimExodus.WavesCompat, Priority.First); setting="
-                    + SettingText() + " native=" + NativeActive());
+                    // 新版 FogColorChanger（2026-12-16 07:32+）：每图 Field.HasUpdated 已原生解决多图重扫；旧性能前缀退役。
+                    Bound = false;
+                    Mode = "native";
+                    Log.Message("[RimExodus.Compat] fog color compat: FogColorChanger new version (per-map Field.HasUpdated, no lastMap); legacy performance hotfix retired/inactive; setting="
+                        + SettingText() + " native=" + NativeActive());
+                    return;
+                }
+
+                Bound = false;
+                Mode = "absent";
+                Log.WarningOnce("[RimExodus.Compat] fog color compat: absent (LocalRockFog.Update/Invalidate/lastMap signature mismatch: update="
+                    + (update != null) + " invalidate=" + (invalidate != null) + " lastMap=" + (lastMap != null)
+                    + " hasUpdated=" + (hasUpdated != null) + "); setting=" + SettingText() + " native=" + NativeActive() + "; inactive.", WarnSignatureId);
             }
             catch (Exception error)
             {
                 Bound = false;
+                Mode = "absent";
                 Log.WarningOnce("[RimExodus.Compat] fog color compat: failed to initialise; inactive: " + error.Message, WarnFailedId);
             }
         }

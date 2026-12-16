@@ -158,7 +158,9 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
 | DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
-| FogColorChanger 性能热修（`fogColorHotfix`） | 开 | 外部模组兼容：对齐 `LocalRockFog.lastMap`，消除多图交替每帧重扫；仅 native 且 FogColorChanger 已装时生效；原 `local.FogColorChangerHotfix` 已并入本包并退役 |
+| FogColorChanger 旧版性能热修（`fogColorHotfix`） | 开 | 外部模组兼容：对齐旧版 `LocalRockFog.lastMap`，消除多图交替每帧重扫；仅旧版 FogColorChanger + native 生效；新版（每图 `Field.HasUpdated`）自动退役不生效；原 `local.FogColorChangerHotfix` 已并入本包并退役 |
+| FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：邻图 FogOfWar 用聚焦图 palette 按世界坐标重着色（保留 alpha）；首次绑定/焦点切换/Changed/设置开启时直接重着色现有 fog 层 mesh（不标脏/不重建）；仅 native + 自动雾色模式生效 |
+| SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
@@ -191,19 +193,21 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 4. WR 的 `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（直接 `Graphics.DrawMesh`），
    子网格收集不到；要支持得单独绘制。
 
-## 五·五、外部模组兼容：DA 云影 / WR native 多图 / FogColorChanger 热修（默认开启）
+## 五·五、外部模组兼容：DA 云影 / WR native 多图 / FogColorChanger / SmoothTerrain（默认开启）
 
 WavesCompat 是 **RimExodus 对外部模组兼容的统一承载**：除上方 Waves / Living Waters 的浪与河流兼容外，
-还负责 Dynamic Atmosphere（云影全局化）、Weather Reimagined（native 多图 B1+B2）与 FogColorChanger（性能热修）。
-三项都是 **native 邻图渲染**（`nativeNeighborRendering=true`）下的兼容，不改外部模组源码、不写存档；
+还负责 Dynamic Atmosphere（云影全局化）、Weather Reimagined（native 多图 B1+B2）、FogColorChanger（旧版性能热修
++ 自动雾色接缝连续）与 SmoothTerrain（接缝 void 修复）。
+各项都是 **native 邻图渲染**（`nativeNeighborRendering=true`）下的兼容，不改外部模组源码、不写存档；
 没有安装对应模组、native 关闭或对应开关关闭时**自动零行为**。
-**默认开启**（`daGlobalCloud=true` / `wrNativeMultiMap=true` / `fogColorHotfix=true`；旧 Config 无这些节点时按 `true` 读取），
-可在设置页关闭恢复旧行为；DA/WR 另可用 `%TEMP%` 门控做 A/B/回退。
+**默认开启**（`daGlobalCloud` / `wrNativeMultiMap` / `fogColorHotfix` / `fogColorSeamFix` / `smoothTerrainSeamFix` 均 `true`；
+旧 Config 无这些节点时按 `true` 读取），可在设置页关闭恢复旧行为；DA/WR 另可用 `%TEMP%` 门控做 A/B/回退。
 **绑定时机**：为了不在 Mod 构造期 / AssetBundle 加载完成前触发 DA_Shaders 等 `StaticConstructorOnStartup`
-静态构造，`WavesCompatMod` 构造期只挂一个轻量 bootstrap；所有 DA/WR/FogColorChanger 类型解析、静态字段绑定与
-dev 探针安装延后到首次 `Game.UpdatePlay`（Priority.First，已在所有 Mod 构造与 StaticConstructorOnStartup 之后、
-首张图绘制之前）执行；重复调用幂等，DA/WR 缺失时保留未安装状态并按 120 帧节流安全重试（FogColorChanger 缺失
-只 log 一次并 inactive）。
+静态构造，`WavesCompatMod` 构造期只挂一个轻量 bootstrap；所有 DA/WR/FogColorChanger/SmoothTerrain 类型解析、
+静态字段绑定与 dev 探针安装延后到首次 `Game.UpdatePlay`（Priority.First，已在所有 Mod 构造与
+StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调用幂等，DA/WR 缺失时保留未安装状态并按 120 帧节流
+安全重试（FogColorChanger/SmoothTerrain 缺失只 log 一次并 inactive）。`Game.UpdatePlay` 前缀同时轮询真实聚焦图
+`Current.Game.CurrentMap` 供 FogColorSeamCompat 在切焦时重着色。
 
 ### DA 云影全局化（`daGlobalCloud`）
 
@@ -255,33 +259,112 @@ dev 探针安装延后到首次 `Game.UpdatePlay`（Priority.First，已在所�
   - 树/灌木/物品/檐雪读取各图真实 `snowGrid` 的数据层差异；DA 坐标分支 L 不设为默认；DA `mapFieldTexture=false` /
     `mapCloudShadows=false` 时让位 DA 原路径。
 
-### FogColorChanger 性能热修（`fogColorHotfix`，由 `local.FogColorChangerHotfix` 并入）
+### FogColorChanger 自动雾色接缝连续（`fogColorSeamFix`）
 
-- 问题：REF native 邻图渲染把每张可见图的 `Map.MapUpdate` 包进 `MapRenderScope`，scope 内 `Find.CurrentMap` 变成
-  当前正在渲染的图；FogColorChanger 的 `SkyManagerUpdate` Postfix 用 `___map == Find.CurrentMap` 判定，导致最大缩放时
-  最多 5 张可见图每帧都调 `LocalRockFog.Update`。其 `LocalRockFog` 用单个静态 `lastMap` 判断换图，多图交替时每次都判为
-  换图 → 清空岩石材质缓存并扫描全图（满视野 `bug215` 实测无热修 ~29fps / 有热修 66fps）。
-- 做法（软依赖反射；`Source/FogColorCompat.cs`，无编译期 FogColorChanger 引用）：在 `LocalRockFog.Update(Map)` 与
-  `Invalidate()` 上挂 Waves 的 HarmonyInstance Prefix（`Priority.First`，owner = `RimExodus.WavesCompat`）：
-  仅当 `fogColorHotfix=true` 且 native 邻图渲染 active 时生效；每张图首次被 Update 调用时记入 Seen，之后再次轮到它时
-  先把静态 `lastMap` 对齐到该图，使原方法不把多图交替误判为换图；原 dirty 标志（ColorsChanged/RocksChanged/
-  PendingCells）仍按原逻辑触发扫描；`InvalidatePrefix` 清空 Seen，保证设置变化后新状态正常重扫；缺失/签名不符只
-  `Log.WarningOnce` 并 inactive；Prefix 内 try/catch 绝不破坏游戏。
-- 前提：FogColorChanger 已安装且 native 邻图渲染开启；legacy（native off）或 FogColorChanger 缺失时零行为。
+- 问题（bug222）：FogColorChanger 的自动岩石雾色是**逐地图**计算的：每张图用自己的 `LocalRockFog.Prepare(map)` palette、
+  按地图本地坐标给自己那层 `SectionLayer_FogOfWar` 顶点上色；RE native 同时画当前图+邻图 fog 层，RE `FogSeamAlign`
+  又把共享格雾 bit OR 进邻图 fog mesh，于是同一世界格在两张图上分别按各自 palette 上色，在邻图 section 边界形成
+  1–2px 竖直硬边（与 alpha/雾形无关，关闭 FogColorChanger 后直缝消失）。
+- 做法（软依赖反射；`Source/FogColorSeamCompat.cs`，无编译期 FogColorChanger 引用）：
+  - Harmony Prefix（`Priority.First`）接管 `FogColorChanger.FogMeshUpdate.Recolor(SectionLayer_FogOfWar, Palette)`：
+    取真实聚焦图 `Current.Game.CurrentMap`（不能用被 `MapRenderScope` 重定向的 `Find.CurrentMap`）；若 `section.map == focus`
+    放行原方法（聚焦图画面零改动）；否则用**聚焦图 palette** 按世界坐标重着色邻图 fog 子网格：
+    `world = (v.x + origin(map).x - origin(focus).x, v.z + origin(map).y - origin(focus).y)`，双线性公式与
+    `Palette.Sample` 完全一致；保留原 alpha；仅处理 `material == MatBases.FogOfWar && !disabled && mesh != null`；
+    `mesh.mesh.SetColors`；异常/反射缺失回退原方法或原 palette，绝不崩溃/白雾。
+  - 失效/刷新（task-26 性能修正）：**不再调用 `FogMeshUpdate.MarkDirty` 标脏任何地图**。改为 `RecolorExistingFogLayers()`：
+    遍历 `Find.Maps`（含 focus 自身，focus 的 originDelta=0）→ `MapDrawer.sections` → `Section.GetLayer(typeof(SectionLayer_FogOfWar))`
+    → 对现有 `layer.subMeshes` 用与 `RecolorPrefix` 完全相同的子网格/世界坐标/alpha 逻辑 `SetColors` 直接重着色（不重建
+    section、不改 dirtyFlags）；异常保留原 mesh 色。调用点：首次绑定 `initialDirtyPending`、`PollFocus` 焦点切换、
+    `OnFogChanged`（`LocalRockFog.Changed`，focus palette 变化）、`fogColorSeamFix` 从关到开。日志
+    `[RimExodus.Compat] fog color seam compat: recoloured existing fog meshes (maps=N layers=M sections=S)`；
+    不再出现 `initial fog dirty on all maps`（此前整图标脏导致 7 图加载后 ~9s 单帧重建卡顿）。
+  - 后续 section 重建仍由 `RecolorPrefix` 处理（focus 放行、邻图用 focus palette 世界坐标重着色）；Changed 处理器仍追加在
+    FogColorChanger 原 handler 之后，原 handler 自己的 focus 标脏行为不变。
+  - 仅当 `fogColorSeamFix=true` + native 邻图渲染 active + FogColorChanger 自动模式（`settings.IsActive &&
+    AutomaticRockColor`）时生效；legacy / Fog 缺失 / 设置关 / 手动或关闭模式零行为。
+  - 预期包络：新聚焦图的岩石色成为共享世界的雾色权威；邻图独有区域 clamp 延拓聚焦图边缘色，保持跨邻图连续。
+
+### FogColorChanger 旧版性能热修（`fogColorHotfix`，由 `local.FogColorChangerHotfix` 并入）
+
+- 问题（仅旧版 ≤ 2026-12-15 DLL，md5 `5DDC747C…`）：REF native 邻图渲染把每张可见图的 `Map.MapUpdate` 包进
+  `MapRenderScope`，scope 内 `Find.CurrentMap` 变成当前正在渲染的图；FogColorChanger 的 `SkyManagerUpdate` Postfix 用
+  `___map == Find.CurrentMap` 判定，导致最大缩放时最多 5 张可见图每帧都调 `LocalRockFog.Update`。旧版 `LocalRockFog`
+  用单个静态 `lastMap` 判断换图，多图交替时每次都判为换图 → 清空岩石材质缓存并扫描全图（满视野 `bug215` 实测无热修
+  ~29fps / 有热修 66fps）。
+- **2026-12-16 07:32 工坊更新**（新版 md5 `8E79F65B…`）：移除 `lastMap`，`LocalRockFog.Field` 改为每图 `HasUpdated`
+  自管，已原生解决多图重扫；本热修对新版**自动退役**（不挂 Update/Invalidate 前缀，只 `Log.Message` 一次
+  `fog color compat: FogColorChanger new version ... legacy performance hotfix retired/inactive`，不再 WARN mismatch）。
+- 旧版做法（软依赖反射；`Source/FogColorCompat.cs`）：在 `LocalRockFog.Update(Map)` 与 `Invalidate()` 上挂 Waves 的
+  HarmonyInstance Prefix（`Priority.First`，owner = `RimExodus.WavesCompat`）：仅当 `fogColorHotfix=true` 且 native
+  active 时生效；每张图首次 Update 记入 Seen，之后再次轮到时先把静态 `lastMap` 对齐到该图；`InvalidatePrefix` 清空
+  Seen；FogColorChanger 缺失/签名不符只 `Log.WarningOnce` 并 inactive。`StatusSummary` 带 `fogMode=legacy|native|absent`。
+- 前提：旧版 FogColorChanger 已安装且 native 邻图渲染开启；legacy（native off）或 FogColorChanger 缺失时零行为。
 - **独立 `local.FogColorChangerHotfix` 已退役**：功能已并入本包并由本包统一负责；请用户从 mod 列表移除该独立 mod
   （不要同时启用，避免重复补丁/旧 Harmony owner）。首次 `Game.UpdatePlay` 绑定完成后日志一行
-  `[RimExodus.Compat] fog color compat: bound/absent ... setting=... native=...`（只记一次）。
+  `[RimExodus.Compat] fog color compat: ... setting=... native=...`（只记一次）。
+
+### SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`）
+
+- 问题（bug223 land 黑条 / bug224 ocean 深色锯齿带；SmoothTerrain ON 复现、OFF 无；legacy native off 无；
+  Borderless/Waves/hideHoleShadow 无关）：**真实根因（Lead diag-smooth 实机/存档证实，2026-12-16 修正）**：
+  RE native 的 `SeamlessNativeRendering.BuildSharedVertices` 取三线最远交点并 clamp 到方形边界，把接缝顶点外移
+  ~2.6–2.8 格；REF `MapOverlayClipper` 按 footprint 裁剪地形子网格。vanilla `SectionLayer_Terrain` 同一材质子网格混了
+  cell quad（y=0.7317）与 fan quad（y=0）→ `IsClipCandidate max.y-min.y < 0.01` 为 false，逃过裁剪，邻图地形照常盖住
+  void 带；SmoothTerrain 全部顶点统一 `y=AltitudeFor(Terrain)` → planar → 被 footprint 裁掉 → 露出 owner/邻图自己的
+  void 带（bug223 是 home=map4 自己的 void 带 x89..96,z~284.5..285.5；bug224 是 home=map0 沿 home/map6 缝的 void 带；
+  所以不能只处理当前聚焦图 host）。legacy `SeamlessTileRenderer` 不经过 `MapShaderState/MapOverlayClipper`，故 legacy 不黑。
+- 做法（软依赖反射；`Source/SmoothTerrainSeamCompat.cs`，不改 SmoothTerrain 源）：Harmony Prefix/Postfix/Finalizer
+  挂在 **`Verse.SectionLayer_Terrain.Regenerate`** 上，**Prefix Priority=900**（Harmony 3 数值越大越先；高于
+  SmoothTerrain 的 Priority=800 补丁，临时地形写入发生在 SmoothTerrain 读取 terrainGrid 之前）：
+  - 仅在 native 邻图渲染 active + `ChaoticEnrico.SmoothTerrain.SmoothTerrainMod.ShaderActive`（反射静态属性）+
+    `smoothTerrainSeamFix=true` 时生效；SmoothTerrain 缺失时不 patch（Bound=false，零行为）；否则一律放行零行为；
+  - Prefix 对**任何 map**（不要求 == `Current.Game.CurrentMap`；跳过 `MapGenerator.mapBeingGenerated` 与
+    `IncrementalMapGenerator.IsGenerating(map)`）的 section：遍历 `section.CellRect`，对 `topGrid[idx] == RimExodus_Void` 的格：
+    * 条件 A：Chebyshev 距离 ≤3 内存在**本图**非 void / non-`dontRender` 真实地形（只补接缝带，不把整个邻图 void 环烘成地板）；
+    * 条件 B：存在 neighbor（`SeamlessTileGraph.PopulateNeighbors`；map 非 null/未 disposed/未生成中；`local = cell -
+      neighbor.offset` 在邻图内；`TerrainAt(local)` 非 null/非 `dontRender`/非 void；**优先非水 solid，只有水时取水**）；
+    * 临时 `topGrid[idx] = backdrop` 并记录 `(idx, original)`；
+  - Postfix/Finalizer 一定还原原 `topGrid` 值（Prefix 异常先自行还原再放行原方法；SmoothTerrain 800 Prefix
+    `return false` 跳过原方法时 Postfix 仍执行）；仅渲染期临时修改，不改存档/持久地形/玩法网格；
+  - `SectionLayer_Watergen` 继承 `SectionLayer_Terrain` 且不重写 `Regenerate`（SmoothTerrain 的 `IsVanillaTerrainLayer`
+    显式接受 WatergenLayer），同一 Priority 900 patch 对 terrain 与 watergen 都先生效，ocean 的水深/Watergen 路径也读到临时地形；
+  - **早期安装（task-26，正常路径不再 initial refresh）**：`[StaticConstructorOnStartup] SmoothTerrainEarlyBootstrap`
+    在 mod 构造之后、地图加载之前调用 `WeatherCompatBootstrap.TryInstallEarly()`：仅在 `SmoothTerrainSeamCompat.Installed==false`、
+    `WavesCompatMod.HarmonyInstance != null` 且找到 `SmoothTerrainMod`（`CanInstallEarly`）时安装 SmoothTerrain 的
+    Regenerate patch；类型缺失/HarmonyInstance 为空时不置 Installed、不 warn，留给首次 `Game.UpdatePlay` 的
+    `TryInitialize` 重试；不触碰 DA/WR/Fog 类型（保持延迟绑定，避免 DA_Shaders 静态构造问题）。早期安装时
+    `Current.Game?.Maps` 为空 → `initialRefreshPending=false`，加载期的 terrain section 直接在 priority 900 prefix 下生成，
+    不做 initial refresh；应看到 early `bound (... pendingInitialRefresh=False)` 在加载前，加载期出现 `pre-bake active`
+    且 DevProbes `calls/baked>0`、`initialRefresh=0`、`sectionsMarked=0`、`residual=0`。
+  - **晚绑定回退（early 未装上、首次 UpdatePlay 才安装且已有 map）**：`initialRefreshPending=true`，保留 task-25 的定向刷新：
+    `SmoothTerrainSeamCompat.PollRefresh()` 每帧（含 `completed` 分支）首次满足 Bound + setting + native + `ShaderActive`
+    且已有可扫描 map 时，**只读扫描**各非生成中、有接缝邻居地图的 `mapDrawer.sections`，逐 section 用与 Prefix 相同的
+    `CollectCandidates` 条件判断，仅对命中的 section 执行
+    `sec.dirtyFlags |= (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.Snow`；不再对全部地图 `WholeMapChanged`。
+    条件暂不满足（map 未加载/Shader 后开）保留 pending，只做一次；日志
+    `initial refresh (marked N seam sections on M maps; sections regenerate under priority 900 prefix)`（仅回退路径）。
+  - 两遍扫描（task-25）：`CollectCandidates` 只读原始 topGrid/terrainGrid 收集 `(index, original, backdrop)`；
+    第一遍全部完成后才统一写 topGrid 并保存 state（异常只还原已写格）；避免临时填充格被后续格的条件 A 当成
+    本图真实地形、使填充链扩展出原始 ≤3 格接缝带。
+  - 日志：early/late 绑定各一行 `[RimExodus.Compat] smooth terrain seam compat: bound (... pendingInitialRefresh=False/True)`；
+    首次实际填充一行 `pre-bake active ...`；仅晚绑定回退有 `initial refresh (...)`。
+- 边界/未包含：只处理 `section.CellRect` 内 void 格（不扩 6 格 halo）；只处理本图接缝带（不烘离接缝 >3 格的 void 内部）；
+  不处理生成中的图/邻图；不改变 SmoothTerrain 源/设置。legacy / SmoothTerrain 缺失 / ShaderActive 关 / 设置关零行为。
+- 状态摘要：`smooth terrain seam compat: bound/absent`，`weather compat` 摘要含 `smoothInstalled/smoothBound/smoothSetting/smoothShader`；
+  DevProbes 可选探针：`%TEMP%\rex-smooth-probe` 门控存在时写 `%TEMP%\rex-smooth-probe.txt`
+  （calls/prebakeCalls/sections/baked/restored/residual/sectionsMarked/initialRefresh，仅 `-p:DevProbes=true`）。
 
 ### 回退
 
-- 设置页关闭对应开关：`daGlobalCloud` / `wrNativeMultiMap` / `fogColorHotfix`（默认开启，关掉即回到旧行为）；
-  DA/WR 还可创建 `%TEMP%\rex-da-cloud-global-off` / `%TEMP%\rex-wr-native-fix-off` 临时强制关闭（off 优先于 on/setting）；
-  或换回旧 DLL。
-- 三项均不修改 DA/WR/FogColorChanger 源文件、不新增存档字段；旧 Config 无新节点时按默认 **true** 读取。
+- 设置页关闭对应开关：`daGlobalCloud` / `wrNativeMultiMap` / `fogColorHotfix` / `fogColorSeamFix` / `smoothTerrainSeamFix`
+  （默认开启，关掉即回到旧行为）；DA/WR 还可创建 `%TEMP%\rex-da-cloud-global-off` / `%TEMP%\rex-wr-native-fix-off`
+  临时强制关闭（off 优先于 on/setting）；或换回旧 DLL（合并前 Release `38c8b41f7e19cfd0b43b0de90d74afda`，142336 B）。
+- 各项均不修改 DA/WR/FogColorChanger/SmoothTerrain 源文件、不新增存档字段；旧 Config 无新节点时按默认 **true** 读取。
 - 只需回退其中一项：分别用对应设置关闭；DA/WR 的 dev 门控 `rex-da-global-cloud` / `rex-wr-native-fix` 仍可强制开启用于 A/B；
-  FogColorChanger 热修为设置开关（无 `%TEMP%` 门控）。
+  FogColorChanger / SmoothTerrain 兼容为设置开关（无 `%TEMP%` 门控）。
 - 若用户仍保留独立 `local.FogColorChangerHotfix`：移除它后本包的 `fogColorHotfix` 接管；也可关闭本包 `fogColorHotfix`
-  以恢复原版 FogColorChanger 行为（~29fps 基线）。
+  以恢复旧版 FogColorChanger 行为（~29fps 基线）；新版 FogColorChanger 无需该热修。
 
 ## 六、构建
 
@@ -338,8 +421,40 @@ single-map caches listed above. Dev probes: `%TEMP%\rex-da-cloud-probe` and `%TE
 `-probe.txt` reports only in `-p:DevProbes=true` builds.
 
 WavesCompat is also the single carrier for RimExodus compatibility with external mods. Since 2026-12-15 it also
-contains the FogColorChanger performance hotfix (`fogColorHotfix`, on by default; native-only; zero effect when
+contains the FogColorChanger legacy performance hotfix (`fogColorHotfix`, on by default; native-only; zero effect when
 FogColorChanger is absent or native rendering is off; can be disabled in settings to restore original behaviour).
 It aligns `LocalRockFog.lastMap` for already-seen maps so native multi-map rendering no longer rescans the whole
 map every frame, and clears its seen set on `Invalidate()`. The standalone `local.FogColorChangerHotfix` mod is
-retired and merged here; remove it from the mod list when using this package.
+retired and merged here; remove it from the mod list when using this package. The 2026-12-16 FogColorChanger update
+uses per-map `Field.HasUpdated`, so this legacy hotfix is auto-retired (informational log only, no patch); it no
+longer warns about the missing `lastMap`.
+
+Since 2026-12-16 WavesCompat also carries two more external-mod fixes (both on by default, native-only, zero effect
+when the mod is absent, native rendering is off or the option is disabled):
+- `fogColorSeamFix`: fixes FogColorChanger's automatic rock fog colour being split at neighbour-map seams (bug222).
+  A Harmony prefix on `FogMeshUpdate.Recolor(SectionLayer_FogOfWar, Palette)` recolours neighbour fog meshes with
+  the **focused map's** palette at world coordinates (focus map untouched, alpha preserved); focus palette changes
+  (via `LocalRockFog.Changed`), focus switches (polled on `Game.UpdatePlay` against `Current.Game.CurrentMap`),
+  setting on and the first bind directly recolour the **existing** fog layer meshes through `MapDrawer.sections` →
+  `Section.GetLayer(typeof(SectionLayer_FogOfWar))` (`RecolorExistingFogLayers`, focus map included with origin
+  delta 0) without marking any map dirty or rebuilding sections. Requires FogColorChanger automatic mode. No
+  whole-map fog regeneration is triggered (fixes the ~9s load hitch).
+- `smoothTerrainSeamFix`: fixes void black strips / jagged dark bands when SmoothTerrain's shader terrain is active
+  at RimExodus seams (bug223 land / bug224 ocean). Root cause (confirmed by Lead's diag-smooth save/A-B analysis):
+  RE native `BuildSharedVertices` pushes shared-seam vertices ~2.6–2.8 cells outward; REF `MapOverlayClipper`
+  clips terrain submeshes by footprint; vanilla `SectionLayer_Terrain` mixes height levels in one material submesh
+  so it escapes clipping, while SmoothTerrain's planar mesh is clipped and exposes the owner/neighbour map's own
+  `RimExodus_Void` band. A Harmony prefix on `Verse.SectionLayer_Terrain.Regenerate` with **priority 900** (ahead of
+  SmoothTerrain's 800 prefix) temporarily fills `RimExodus_Void` cells in the seam band of **any loaded map**
+  (skipping generating maps; condition A: real terrain within Chebyshev distance 3 on the same map; condition B:
+  covered by a seamless neighbour's real terrain, solid preferred, water if only water) in `terrainGrid.topGrid`;
+  a postfix/finalizer restores the original cells immediately after regenerate (render-only, no save changes).
+  `SectionLayer_Watergen` inherits this `Regenerate` without overriding it, so the same priority-900 patch also
+  covers the ocean/water-depth layer. A `[StaticConstructorOnStartup]` early bootstrap installs the SmoothTerrain
+  patch before maps load (only SmoothTerrain types; DA/WR/Fog stay delayed), so sections generated during loading
+  already use the priority-900 prefix and no initial refresh is needed (early install with no maps sets
+  `initialRefreshPending=false`). If early install was not possible (types/Harmony not ready), the first
+  `Game.UpdatePlay` retries; a late bind with maps loaded keeps an `initialRefreshPending=true` fallback that
+  read-only scans all maps and marks dirty only sections containing candidate seam void cells (Terrain|Snow). Both
+  paths use two-pass candidate collection (never write topGrid before all candidates are collected). Inactive when
+  SmoothTerrain is absent, ShaderActive is false, native rendering is off or the option is disabled.

@@ -7,7 +7,11 @@ using Verse;
 namespace RimExodusWaves
 {
     /// <summary>
-    /// 外部模组兼容（Dynamic Atmosphere / Weather Reimagined / FogColorChanger）的延迟引导（task-12/19）。
+    /// 外部模组兼容（Dynamic Atmosphere / Weather Reimagined / FogColorChanger / SmoothTerrain）的延迟引导（task-12/19/23/26）。
+    ///
+    /// task-26：SmoothTerrain 额外由 [StaticConstructorOnStartup] SmoothTerrainEarlyBootstrap 在地图加载前通过
+    /// TryInstallEarly() 尝试早期安装（只解析 SmoothTerrain；DA/WR/Fog 仍延迟到首次 Game.UpdatePlay）。
+    /// 早期装上后不再做 initial refresh；早期未装上才由 TryInitialize 重试并走定向接缝 section 标脏回退。
     ///
     /// 背景：WavesCompatMod 构造期运行在 Mod 内容/AssetBundle 加载完成之前；此时解析
     /// DynamicAtmosphere.* / LivingWeather.* 或读取它们的静态字段，会提前触发 DA_Shaders 等
@@ -59,16 +63,46 @@ namespace RimExodusWaves
         }
 
         /// <summary>
+        /// task-26：SmoothTerrain 专用早期安装（由 [StaticConstructorOnStartup] SmoothTerrainEarlyBootstrap 在 mod 构造之后、
+        /// 地图加载之前调用）。只解析 SmoothTerrain 自身类型/ShaderActive；不触碰 DA/WR/Fog 类型（保持它们的延迟绑定，
+        /// 避免 DA_Shaders 静态构造提前）。HarmonyInstance 为 null 或 SmoothTerrain 类型暂缺时**不置 Installed、不 warn**，
+        /// 留给首次 UpdatePlay 的 TryInitialize 重试（此时若已有 map，SmoothTerrainSeamCompat.Install 会保留定向标脏回退）。
+        /// </summary>
+        internal static void TryInstallEarly()
+        {
+            try
+            {
+                if (SmoothTerrainSeamCompat.Installed) return;
+                var instance = WavesCompatMod.HarmonyInstance;
+                if (instance == null) return;
+                if (!SmoothTerrainSeamCompat.CanInstallEarly()) return;
+                SmoothTerrainSeamCompat.Install(instance);
+            }
+            catch { }
+        }
+
+        /// <summary>
         /// 只做时间节流判断，不触发 DA/WR 类型解析；真正初始化在 NoInlining 的 <see cref="TryInitialize"/> 中。
         /// </summary>
         private static void GameUpdatePlayPrefix()
         {
-            if (completed) return;
             try
             {
+                if (completed)
+                {
+                    // 每帧轻量轮询：FogColorSeamCompat 焦点切换/首次绑定直接重着色现有雾层；
+                    // SmoothTerrainSeamCompat 仅晚绑定回退时做一次定向接缝 section 标脏。
+                    PollCompat();
+                    return;
+                }
                 var frame = Time.frameCount;
-                if (tried && frame - lastAttemptFrame < RetryFrames) return;
+                if (tried && frame - lastAttemptFrame < RetryFrames)
+                {
+                    PollCompat();
+                    return;
+                }
                 TryInitialize();
+                PollCompat();
             }
             catch (Exception error)
             {
@@ -78,6 +112,16 @@ namespace RimExodusWaves
                     Log.Warning("[RimExodus.Compat] weather compat bootstrap failed: " + error.Message);
                 }
             }
+        }
+
+        /// <summary>
+        /// 每帧轻量轮询（两个 Poll 内部各自 try/catch 并自检 Installed/Bound/设置，未绑定时零类型访问）。
+        /// 必须在 completed 的 early return 之前调用，否则首次绑定后的整图失效/焦点轮询不会跑。
+        /// </summary>
+        private static void PollCompat()
+        {
+            try { FogColorSeamCompat.PollFocus(); } catch { }
+            try { SmoothTerrainSeamCompat.PollRefresh(); } catch { }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -90,11 +134,14 @@ namespace RimExodusWaves
             if (!DaCloudCompat.Installed) DaCloudCompat.Install(harmony);
             if (!WrNativeFix.Installed) WrNativeFix.Install(harmony);
             if (!FogColorCompat.Installed) FogColorCompat.Install(harmony);
+            if (!FogColorSeamCompat.Installed) FogColorSeamCompat.Install(harmony);
+            if (!SmoothTerrainSeamCompat.Installed) SmoothTerrainSeamCompat.Install(harmony);
 #if RIMEXODUS_DEV_PROBES
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
             if (!WrMultiMapProbe.Installed) WrMultiMapProbe.Install(harmony);
 #endif
-            var allReady = DaCloudCompat.Installed && WrNativeFix.Installed && FogColorCompat.Installed;
+            var allReady = DaCloudCompat.Installed && WrNativeFix.Installed && FogColorCompat.Installed
+                && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed;
             if (!loggedSummary || (allReady && !loggedReadySummary))
             {
                 loggedSummary = true;
@@ -107,7 +154,11 @@ namespace RimExodusWaves
                         + " wrNativeMultiMap=" + settings?.wrNativeMultiMap
                         + " " + WrNativeFix.StatusSummary()
                         + " fogColorHotfix=" + settings?.fogColorHotfix
-                        + " " + FogColorCompat.StatusSummary());
+                        + " " + FogColorCompat.StatusSummary()
+                        + " fogColorSeamFix=" + settings?.fogColorSeamFix
+                        + " " + FogColorSeamCompat.StatusSummary()
+                        + " smoothTerrainSeamFix=" + settings?.smoothTerrainSeamFix
+                        + " " + SmoothTerrainSeamCompat.StatusSummary());
                 }
                 catch (Exception error)
                 {

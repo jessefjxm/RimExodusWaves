@@ -72,8 +72,9 @@ namespace RimExodusWaves
             VoidSeaField.Install(HarmonyInstance);
             VoidWaterQuadTrim.Install(HarmonyInstance);
             RegisterShoreBeyond();
-            // 2026-12-15 外部模组兼容（DA / WR / FogColorChanger；默认开启，可关；见 DaCloudGlobal.cs /
-            // WrNativeFix.cs / FogColorCompat.cs）。task-12/19：构造期只挂轻量 bootstrap（Game.UpdatePlay
+            // 2026-12-15/16 外部模组兼容（DA / WR / FogColorChanger / SmoothTerrain；默认开启，可关；见
+            // DaCloudGlobal.cs / WrNativeFix.cs / FogColorCompat.cs / FogColorSeamCompat.cs /
+            // SmoothTerrainSeamCompat.cs）。task-12/19/23：构造期只挂轻量 bootstrap（Game.UpdatePlay
             // Priority.First 首次回调时再解析/绑定外部模组类型与安装探针），避免在 Mod/AssetBundle 加载完成前
             // 触发 DA_Shaders 等静态构造。
             WeatherCompatBootstrap.Install(HarmonyInstance);
@@ -124,6 +125,10 @@ namespace RimExodusWaves
                 "RimExodusWaves_WrNativeMultiMapTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_FogColorHotfix".Translate(), ref Settings.fogColorHotfix,
                 "RimExodusWaves_FogColorHotfixTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_FogColorSeamFix".Translate(), ref Settings.fogColorSeamFix,
+                "RimExodusWaves_FogColorSeamFixTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_SmoothTerrainSeamFix".Translate(), ref Settings.smoothTerrainSeamFix,
+                "RimExodusWaves_SmoothTerrainSeamFixTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -194,8 +199,13 @@ namespace RimExodusWaves
         // 默认开启；可在此关闭或删/建 %TEMP% 门控做 A/B；legacy/native off/外部模组缺失时自动零行为。
         public bool daGlobalCloud = true;
         public bool wrNativeMultiMap = true;
-        // 2026-12-15 由 local.FogColorChangerHotfix 并入（独立 local mod 退役）；仅 native 邻图渲染生效。
+        // 2026-12-15 由 local.FogColorChangerHotfix 并入（独立 local mod 退役）；仅旧版 FogColorChanger 需要，仅 native 生效。
         public bool fogColorHotfix = true;
+        // 2026-12-16：FogColorChanger 自动雾色接缝连续（聚焦图 palette 为世界权威，按世界坐标重着色邻图 fog）。
+        public bool fogColorSeamFix = true;
+        // 2026-12-16：SmoothTerrain 接缝 void 修复（SectionLayer_Terrain.Regenerate Prefix Priority 900 先于
+        // SmoothTerrain 800，任意 map 的接缝带 void 格临时用邻图真实地形填充，Postfix/Finalizer 立即还原）。
+        public bool smoothTerrainSeamFix = true;
 
         public bool debugLog = false;
 
@@ -219,6 +229,8 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref daGlobalCloud, "daGlobalCloud", true);
             Scribe_Values.Look(ref wrNativeMultiMap, "wrNativeMultiMap", true);
             Scribe_Values.Look(ref fogColorHotfix, "fogColorHotfix", true);
+            Scribe_Values.Look(ref fogColorSeamFix, "fogColorSeamFix", true);
+            Scribe_Values.Look(ref smoothTerrainSeamFix, "smoothTerrainSeamFix", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             // 2026-12-15（bug213）：seamBandWaves / seamGapSea / seamGapWater / waveInVoid / voidRingWater /
             // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除；

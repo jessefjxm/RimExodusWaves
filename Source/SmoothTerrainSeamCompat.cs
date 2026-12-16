@@ -67,6 +67,7 @@ namespace RimExodusWaves
             AccessTools.FieldRefAccess<SectionLayer, Section>("section");
 
         [ThreadStatic] private static List<SeamlessTileGraph.NeighborInfo> neighbors;
+        [ThreadStatic] private static List<NeighborTarget> neighborTargetsScratch;
         // 两遍扫描 / PollRefresh 共用的只读候选缓冲（避免每个 section 分配；Prefix 命中后复制到 state）。
         [ThreadStatic] private static List<Change> scratchCandidates;
 
@@ -326,22 +327,21 @@ namespace RimExodusWaves
         }
 
         /// <summary>条件 B：在邻图中找该格的替代地形（优先非水 solid，只有水时取水；只读）。</summary>
-        private static TerrainDef FindBackdrop(int x, int z, List<SeamlessTileGraph.NeighborInfo> list, TerrainDef voidDef)
+        private static TerrainDef FindBackdrop(int x, int z, List<NeighborTarget> targets, TerrainDef voidDef)
         {
             TerrainDef water = null;
-            for (var i = 0; i < list.Count; i++)
+            if (targets == null) return null;
+            for (var i = 0; i < targets.Count; i++)
             {
-                var n = list[i];
-                var nm = n.map;
-                if (nm == null || nm.Disposed) continue;
-                try { if (IncrementalMapGenerator.IsGenerating(nm)) continue; }
-                catch { }
-                var ngrid = nm.terrainGrid;
-                if (ngrid == null) continue;
-                var lx = x - n.offset.x;
-                var lz = z - n.offset.z;
+                var t = targets[i];
+                var nm = t.Map;
+                if (nm == null || nm.Disposed || t.Grid == null) continue;
+                // H2：offset 已由 NeighborViewOffset 按 native view 规则预解析（tileOrigin 差优先、>6 回退 link；
+                // legacy 时等于 link.offset），每邻图只解析一次（缓存），不在此逐格投影。
+                var lx = x - t.Offset.x;
+                var lz = z - t.Offset.z;
                 if (lx < 0 || lz < 0 || lx >= nm.Size.x || lz >= nm.Size.z) continue;
-                var terrain = ngrid.TerrainAt(new IntVec3(lx, 0, lz));
+                var terrain = t.Grid.TerrainAt(new IntVec3(lx, 0, lz));
                 if (!IsRealTerrain(terrain, voidDef)) continue;
                 if (!terrain.IsWater) return terrain;
                 if (water == null) water = terrain;
@@ -395,6 +395,7 @@ namespace RimExodusWaves
             if (!anyReal) return 0;
 
             var start = candidates.Count;
+            List<NeighborTarget> targets = null;
             for (var z = rect.minZ; z <= rect.maxZ; z++)
             {
                 for (var x = rect.minX; x <= rect.maxX; x++)
@@ -406,7 +407,14 @@ namespace RimExodusWaves
                     // 条件 A：本图 Chebyshev ≤3 内有真实地形（只补接缝带，避免把整个邻图 void 环烘成地板）。
                     if (!HasRealTerrainWithin3(grid, map, x, z, voidDef)) continue;
                     // 条件 B：邻图覆盖该格的真实地形（优先非水 solid，否则水）。
-                    var backdrop = FindBackdrop(x, z, list, voidDef);
+                    // H2：第一次真正需要 backdrop 时才构建预解析目标（native view offset 缓存；每个 section 至多一次）。
+                    if (targets == null)
+                    {
+                        targets = neighborTargetsScratch ?? (neighborTargetsScratch = new List<NeighborTarget>());
+                        NeighborViewOffset.BuildTargets(map, list, NeighborViewOffset.NativeActive(), true, targets);
+                    }
+                    if (targets.Count == 0) continue;
+                    var backdrop = FindBackdrop(x, z, targets, voidDef);
                     if (backdrop == null) continue;
                     candidates.Add(new Change { Index = idx, Original = top[idx], Backdrop = backdrop });
                 }

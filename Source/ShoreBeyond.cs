@@ -19,8 +19,11 @@ namespace RimExodusWaves
     ///      NeighborLink 表（MapParent_SeamlessTile.neighbors / SeamlessTileManager.neighbors，都是公开字段），
     ///      休眠的图也照样回答——否则边界会被 Waves 当成海岸，画出那条白线。
     ///
-    /// 约定：NeighborInfo.offset / NeighborLink.offset 是显示偏移（与 SeamlessTileRenderer 合成邻图时同一个矩阵），
-    /// 因此宿主格 (x,z) 对应邻图格 (x - offset.x, z - offset.z)。
+    /// 约定：宿主格 (x,z) 对应邻图格 (x - offset.x, z - offset.z)。
+    /// task-33 H2：显示的邻图偏移在 native 邻图渲染下用 RE 的 `SeamlessViewProjection.TryProject`（tileOrigin 差
+    /// 优先、与 link 差 >6 回退 link；见 NeighborViewOffset）；legacy（native off）仍用 NeighborInfo.offset /
+    /// NeighborLink.offset。活邻居与休眠 link 邻居（host→neighbor 投影方向对休眠邻居也有效）在 native 下都走
+    /// view offset；TryProject 失败回退原 link.offset；offset 按 (host, neighbor, link) 缓存，不在每格查询中投影。
     /// </summary>
     public static class ShoreBeyond
     {
@@ -166,6 +169,8 @@ namespace RimExodusWaves
         {
             neighbour = null;
             localX = localZ = 0;
+            // H2：native 用 RE view offset（tileOrigin 差优先、>6 回退 link；缓存）；legacy/native off 用 link.offset。
+            var nativeActive = NeighborViewOffset.NativeActive();
 
             // 1) 活着的直接邻居（主 mod 语义，带休眠过滤）
             var list = scratch ?? (scratch = new List<SeamlessTileGraph.NeighborInfo>());
@@ -179,11 +184,13 @@ namespace RimExodusWaves
             for (var i = 0; i < list.Count; i++)
             {
                 var info = list[i];
-                if (TryTake(info.map, x - info.offset.x, z - info.offset.z, out neighbour, out localX, out localZ))
+                var offset = NeighborViewOffset.ResolveCached(host, info.map, info.offset, nativeActive);
+                if (TryTake(info.map, x - offset.x, z - offset.z, out neighbour, out localX, out localZ))
                     return true;
             }
 
-            // 2) 地图自己的邻居表（含休眠图）——避免边界被当成海岸画出白线
+            // 2) 地图自己的邻居表（含休眠图）——避免边界被当成海岸画出白线；
+            //    native 下休眠 link 邻居也用 view offset（host→neighbor 方向的 TryProject 对休眠邻居也有效）。
             var links = LinksOf(host);
             if (links == null) return false;
             for (var i = 0; i < links.Count; i++)
@@ -191,7 +198,8 @@ namespace RimExodusWaves
                 var link = links[i];
                 var candidate = link?.neighbor?.Map;
                 if (candidate == null) continue;
-                if (TryTake(candidate, x - link.offset.x, z - link.offset.z, out neighbour, out localX, out localZ))
+                var offset = NeighborViewOffset.ResolveCached(host, candidate, link.offset, nativeActive);
+                if (TryTake(candidate, x - offset.x, z - offset.z, out neighbour, out localX, out localZ))
                     return true;
             }
 

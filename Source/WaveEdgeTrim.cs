@@ -20,8 +20,13 @@ namespace RimExodusWaves
     /// 【成因】`SectionLayer_Waves.Build` 会多算一圈 `+1` 顶点，最外那一列顶点落在**地图方框之外**；
     /// 那一格的 quad 一边在图内、一边在图外，图外的顶点拿不到本图的距离场/UV，画出来就是压扁的浪纹。
     ///
-    /// 【做法】浪层重建后，把「三角形重心落在图外」的三角剔掉（只重建 tris，顶点/颜色/UV 不动）。
-    /// 图外本来也没有本图的浪可画，剔掉之后边界就是干净的硬边。
+    /// 【现状（2026-12-16）】实现为顶点 alpha trim（见 Postfix）：
+    ///   - onEdge 方框边顶点与 void 顶点默认 alpha 归零（修方框边白线）；
+    ///   - task-30/33：native + voidAsSea 下保留“接缝带海水 void”（本图 Chebyshev≤3 有真实海洋、被直接邻居海洋覆盖）；
+    ///     task-33 H1：onEdge 顶点先映射到 in-bounds 格（左/上→0、右/下→size-1），仅当该格是合格接缝带海 void 才豁免，
+    ///     真实海/陆/未覆盖/非 void 方框边仍 trim；legacy/native off/voidAsSea off 仍全裁；
+    ///   - task-33 H2：邻图偏移走 NeighborViewOffset（native = RE SeamlessViewProjection.TryProject；legacy = link.offset），
+    ///     每 Postfix 构建一次 NeighborTarget 列表，按 cell 缓存判定，避免逐顶点/逐格投影。
     /// </summary>
     internal static class WaveEdgeTrim
     {
@@ -30,6 +35,12 @@ namespace RimExodusWaves
         private static readonly AccessTools.FieldRef<MapDrawLayer, Map> mapRef =
             AccessTools.FieldRefAccess<MapDrawLayer, Map>("map");
         [ThreadStatic] private static List<SeamlessTileGraph.NeighborInfo> neighborsScratch;
+        [ThreadStatic] private static List<NeighborTarget> neighborTargetsScratch;
+
+        // 每 cell 判定结果（区分非 void / trim void / 保留的合格接缝带海 void）。
+        private const byte CellUntouched = 0;
+        private const byte CellTrim = 1;
+        private const byte CellKeepSeamVoid = 2;
 
         internal static void Install(Harmony harmony)
         {
@@ -79,24 +90,20 @@ namespace RimExodusWaves
             return false;
         }
 
-        private static bool CoveredByNeighborSea(int x, int z, List<SeamlessTileGraph.NeighborInfo> neighbors)
+        private static bool CoveredByNeighborSea(int x, int z, List<NeighborTarget> targets)
         {
-            if (neighbors == null || neighbors.Count == 0) return false;
-            for (var i = 0; i < neighbors.Count; i++)
+            if (targets == null || targets.Count == 0) return false;
+            for (var i = 0; i < targets.Count; i++)
             {
-                var n = neighbors[i];
-                var nm = n.map;
-                if (nm == null || nm.Disposed) continue;
-                try { if (IncrementalMapGenerator.IsGenerating(nm)) continue; }
-                catch { }
-                var ngrid = nm.terrainGrid;
-                if (ngrid == null) continue;
-                var lx = x - n.offset.x;
-                var lz = z - n.offset.z;
+                var t = targets[i];
+                var nm = t.Map;
+                if (nm == null || nm.Disposed || t.Grid == null) continue;
+                var lx = x - t.Offset.x;
+                var lz = z - t.Offset.z;
                 if (lx < 0 || lz < 0 || lx >= nm.Size.x || lz >= nm.Size.z) continue;
                 try
                 {
-                    if (IsSeamSea(ngrid.TerrainAt(new IntVec3(lx, 0, lz)))) return true;
+                    if (IsSeamSea(t.Grid.TerrainAt(new IntVec3(lx, 0, lz)))) return true;
                 }
                 catch { }
             }
@@ -111,44 +118,50 @@ namespace RimExodusWaves
             return !(nearOwnSea && coveredByNeighborSea);
         }
 
-        /// <summary>顶点级纯判定：方框边 onEdge 始终 trim；其余交给 ShouldTrimVoidCell。</summary>
+        /// <summary>
+        /// 顶点级纯判定（H1）：onEdge 方框边默认 trim，仅当该格是**合格接缝带海 void**
+        /// （isVoid + native + voidAsSea + 近本图海 + 邻图海覆盖）时豁免；真实海/陆/未覆盖/非 void 方框边仍 trim。
+        /// 非 onEdge 交给 ShouldTrimVoidCell（非 void 不动）。
+        /// </summary>
         internal static bool ShouldTrimVertex(bool onEdge, bool isVoid, bool nativeActive, bool voidAsSea, bool nearOwnSea, bool coveredByNeighborSea)
         {
-            if (onEdge) return true;
+            if (onEdge)
+                return !(isVoid && nativeActive && voidAsSea && nearOwnSea && coveredByNeighborSea);
             return ShouldTrimVoidCell(isVoid, nativeActive, voidAsSea, nearOwnSea, coveredByNeighborSea);
         }
 
-        private static bool CellNeedsTrim(Map map, TerrainGrid grid, int x, int z, bool nativeActive, bool voidAsSea,
-            bool seamVoidEligible, List<SeamlessTileGraph.NeighborInfo> neighbors, Dictionary<int, bool> trimByCell)
+        /// <summary>H1 record: 区分非 void（不可豁免 onEdge）与合格接缝带海 void（可豁免 onEdge）。</summary>
+        private static byte DecideCell(Map map, TerrainGrid grid, int x, int z, bool nativeActive, bool voidAsSea,
+            bool seamVoidEligible, List<NeighborTarget> targets, Dictionary<int, byte> decisionByCell)
         {
             var key = map.cellIndices.CellToIndex(x, z);
-            if (trimByCell.TryGetValue(key, out var trim)) return trim;
+            if (decisionByCell.TryGetValue(key, out var decision)) return decision;
             try
             {
                 var cell = new IntVec3(x, 0, z);
                 var def = grid.TerrainAt(cell);
                 if (!IsVoidTerrain(def))
                 {
-                    trim = false;
+                    decision = CellUntouched; // 真实海/陆/非 void：非 onEdge 不动，onEdge 仍要 trim
                 }
                 else if (!seamVoidEligible)
                 {
-                    trim = ShouldTrimVoidCell(true, nativeActive, voidAsSea, false, false);
+                    decision = ShouldTrimVoidCell(true, nativeActive, voidAsSea, false, false) ? CellTrim : CellKeepSeamVoid;
                 }
                 else
                 {
-                    // 条件 A：本图 Chebyshev≤3 内有真实海水；条件 B：被直接邻居真实海水覆盖（仅 A 命中才查邻居）。
+                    // 条件 A：本图 Chebyshev≤3 内有真实海水；条件 B：被直接邻居真实海水覆盖（显式 view offset 缓存）。
                     var nearOwnSea = HasOwnSeaWithin3(grid, map, x, z);
-                    var coveredByNeighborSea = nearOwnSea && CoveredByNeighborSea(x, z, neighbors);
-                    trim = ShouldTrimVoidCell(true, nativeActive, voidAsSea, nearOwnSea, coveredByNeighborSea);
+                    var coveredByNeighborSea = nearOwnSea && CoveredByNeighborSea(x, z, targets);
+                    decision = ShouldTrimVoidCell(true, nativeActive, voidAsSea, nearOwnSea, coveredByNeighborSea) ? CellTrim : CellKeepSeamVoid;
                 }
             }
             catch
             {
-                trim = false;
+                decision = CellUntouched;
             }
-            trimByCell[key] = trim;
-            return trim;
+            decisionByCell[key] = decision;
+            return decision;
         }
 
         private static void Postfix(SectionLayer_Waves __instance)
@@ -170,23 +183,28 @@ namespace RimExodusWaves
                 // 的浪顶点**保留原 alpha**（否则 hex 边最后 1 格海水/接缝带浪被抹掉、露出原始海面紫灰带）；
                 // 方框边 onEdge 白线、陆 void、未覆盖 void、legacy/native off、voidAsSea off 仍归零。
                 var voidAsSea = settings == null || settings.voidAsSea;
-                var nativeActive = false;
-                if (voidAsSea)
-                {
-                    try { nativeActive = RimExodus.SeamlessNativeRendering.Enabled; }
-                    catch { nativeActive = false; }
-                }
+                var nativeActive = voidAsSea && NeighborViewOffset.NativeActive();
                 var seamVoidEligible = nativeActive && voidAsSea;
-                List<SeamlessTileGraph.NeighborInfo> neighbors = null;
+                List<NeighborTarget> targets = null;
                 if (seamVoidEligible)
                 {
-                    neighbors = neighborsScratch ?? (neighborsScratch = new List<SeamlessTileGraph.NeighborInfo>());
+                    var neighbors = neighborsScratch ?? (neighborsScratch = new List<SeamlessTileGraph.NeighborInfo>());
                     neighbors.Clear();
                     try { SeamlessTileGraph.PopulateNeighbors(map, neighbors); }
                     catch { neighbors.Clear(); }
-                    if (neighbors.Count == 0) seamVoidEligible = false;
+                    if (neighbors.Count == 0)
+                    {
+                        seamVoidEligible = false;
+                    }
+                    else
+                    {
+                        // H2：每次 Postfix 只解析一次邻图显示偏移（native: RE TryProject tileOrigin 规则；legacy: link.offset）。
+                        targets = neighborTargetsScratch ?? (neighborTargetsScratch = new List<NeighborTarget>());
+                        NeighborViewOffset.BuildTargets(map, neighbors, nativeActive, true, targets);
+                        if (targets.Count == 0) seamVoidEligible = false;
+                    }
                 }
-                var trimByCell = new Dictionary<int, bool>();
+                var decisionByCell = new Dictionary<int, byte>();
 
                 // 实测（wavemesh 探针）：地图左边界 x=0 那一列浪层顶点的顶点色 alpha = 255，
                 // 紧邻的 x=1 列 alpha = 0 —— 也就是边界上有一条 1 格宽的**全不透明**浪带，
@@ -207,13 +225,25 @@ namespace RimExodusWaves
                         if (onEdge)
                         {
                             trim = true;
+                            if (seamVoidEligible)
+                            {
+                                // H1：方框边顶点先映射到 in-bounds 格（左/上→0，右/下→size-1）；
+                                // 只有该格是“合格接缝带海 void”（CellKeepSeamVoid）才豁免，真实海/陆/非 void 仍 trim。
+                                NeighborViewOffset.MapEdgeVertexCell(v.x, v.z, size.x, size.z, out var ecx, out var ecz);
+                                if (ecx >= 0 && ecz >= 0 && ecx < size.x && ecz < size.z)
+                                {
+                                    var edgeDecision = DecideCell(map, grid, ecx, ecz, nativeActive, voidAsSea, seamVoidEligible, targets, decisionByCell);
+                                    if (edgeDecision == CellKeepSeamVoid) trim = false;
+                                }
+                            }
                         }
                         else
                         {
                             var cx = (int)v.x;
                             var cz = (int)v.z;
                             if (cx < 0 || cz < 0 || cx >= size.x || cz >= size.z) continue; // 非方框边的越界顶点：旧行为不动
-                            trim = CellNeedsTrim(map, grid, cx, cz, nativeActive, voidAsSea, seamVoidEligible, neighbors, trimByCell);
+                            var decision = DecideCell(map, grid, cx, cz, nativeActive, voidAsSea, seamVoidEligible, targets, decisionByCell);
+                            trim = decision == CellTrim;
                         }
                         if (!trim) continue;
                         var c = sub.colors[i];

@@ -154,7 +154,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | 浪面重叠裁剪 / 重叠淡出 | 开/0 | **仅 legacy**：按实际覆盖裁剪重叠区浪面 |
 | 邻图六边形补浪（`neighbourBandWaves`） | 开 | **仅 legacy**：补邻图裁切带浪面 |
 | void 当海（`voidAsSea`） | 开 | 岸线场把「最近实例地形是海」的 void 当海，去掉六边形边假海岸（native 下仍生效） |
-| 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效）；2026-12-16 起 native+`voidAsSea` 下保留「接缝带海水 void」浪顶点，只裁方框边/陆 void/未覆盖 void；`trimWaveAtMapEdge=false` 仍整体旁路 |
+| 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效）；2026-12-16 起 native+`voidAsSea` 下保留「接缝带海水 void」浪顶点；task-33 起方框边 `onEdge` 顶点先映射到 in-bounds 格，仅当该格是合格接缝带海 void 才豁免（真实海/陆/未覆盖/非 void 方框边仍裁）；legacy/native off/`voidAsSea` 关仍全裁；`trimWaveAtMapEdge=false` 仍整体旁路 |
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
 | DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
@@ -166,10 +166,29 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 > 六边形接缝带里“近本图海洋、且被直接邻居海洋覆盖”的 void 格（如 host 海洋结束后的 1 格接缝带）浪被抹掉，露出原始海面
 > 紫灰带（SmoothTerrain ON/OFF 同样；`trimWaveAtMapEdge=False` 时消失）。现在仅当 **native active + `voidAsSea` 开** 且
 > 顶点所在 void 格满足：本图 Chebyshev ≤3 内有真实海水（`WaterOceanDeep`/`WaterOceanShallow`，不含陆地/沼泽）且被某直接邻居
-> 真实海水覆盖时，**保留原 alpha**（按 cell 缓存，每 cell 最多一次 7×7+邻图检查）；方框边 `onEdge` 白线、陆 void、未被
+> 真实海水覆盖时，**保留原 alpha**（按 cell 缓存，每 cell 最多一次 7×7+邻图检查）；陆 void、未被
 > 邻图海水覆盖的 void、legacy/native off、`voidAsSea` 关仍归零；`trimWaveAtMapEdge=false` 仍整体旁路（方框边白线也会回来）。
 > `WaveCoverage.Clear()` / `sub.finalized=false; FinalizeMesh(Colors)` 仅在本次有顶点 alpha 实际变化时执行；非 void 顶点不动；
 > `WaveClip`/legacy 桥路径不变。
+>
+> **task-33 H1（onEdge 方框边豁免，2026-12-16 晚）**：原 `onEdge` 优先归零会把接缝带海水 void 在方框边上的顶点也裁掉
+> （host0 x=0 z≈139-164 有 16 格 void 海带满足保留条件却被 onEdge 裁；x=0 z≈154-157 是真实 WaterOceanDeep 仍应裁）。
+> 现在 native+voidAsSea+有可投影邻居时，`onEdge` 顶点先映射到 in-bounds 格（左/上→0；右/下 `v.x>=size.x-0.01`→`size.x-1`，
+> z 同理），仅当该格是**合格接缝带海 void**（`CellKeepSeamVoid`，与内部 void 同一判定）才不 trim；真实海/陆/未覆盖/非 void
+> 的方框边仍 trim=true。`ShouldTrimVertex` 同步（onEdge 仅 `isVoid && native && voidAsSea && nearOwnSea && covered` 才豁免）；
+> 非 onEdge 行为不变。
+>
+> **task-33 H2（native 邻图偏移统一，2026-12-16 晚）**：RE native 渲染用 `SeamlessViewProjection.TryGetViewOffset`
+> （tileOrigin 差优先，与 link.offset 差 >6 才回退 link），legacy 用 link.offset；此前 `WaveEdgeTrim` 海水覆盖、
+> `SmoothTerrainSeamCompat.FindBackdrop`、`ShoreBeyond.TryMapCovering` 三处直接用 `NeighborInfo.offset`/`link.offset`，
+> bug224 存档 12 对邻图 link 与 origin 差 1 格 → 非 home 焦点下保留/裁剪与预烘类别翻转（离线 13/26 格）。
+> 现新增 `NeighborViewOffset`：native 调 `SeamlessViewProjection.TryProject(host, IntVec3.Zero, neighbor, out projected)`
+> （host 原点投影到邻居 = -(邻居相对 host 偏移)，取负得 offset；host→neighbor 方向对休眠 link 邻居也有效），
+> 成功且与 link 差 ≤6 用 view，否则回退 link；TryProject 失败/异常回退 link；legacy/native off 始终 link.offset。
+> 三处统一走 `NeighborViewOffset`：WaveEdgeTrim 每次 Postfix 构建一次 `NeighborTarget` 列表；Smooth FindBackdrop
+> 每个 section 首次需要 backdrop 时构建一次；ShoreBeyond 活邻居与休眠 link 邻居都走 `ResolveCached`（按 host/neighbor/link
+> 缓存成功投影，失败不缓存）；不逐格投影、不改 legacy 桥/存档/terrainGrid。离线翻转：旧 link-vs-view 13（Trim）/26（Smooth）→
+> 候选 view-vs-view 0。
 >
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
 > 旧 Config XML 里残留的同名节点会被 RimWorld 的 `Scribe_Values.Look` 按名读取时安全忽略。
@@ -392,8 +411,12 @@ REF draws every visible map's own `SectionLayer`s, so the legacy neighbour-layer
 What remains active in native mode is the Waves/Living Waters world-space UV fixes, the
 `WavesApi.AddShoreBeyondMap` provider, `VoidSeaField` (void-as-sea for shore fields) and `WaveEdgeTrim`
 (map-edge wave alpha fix; since 2026-12-16 under native + `voidAsSea` it keeps wave alpha for seam-band ocean
-void cells near own ocean and covered by a direct neighbour's real ocean, while still trimming box edges, land
-void and uncovered void; legacy/native-off and `voidAsSea`-off keep the old trim-all-void behaviour).
+void cells near own ocean and covered by a direct neighbour's real ocean; task-33 also maps `onEdge` vertices to
+the in-bounds cell (left/top→0, right/bottom→size-1) and exempts only qualified seam-band ocean void cells, while
+still trimming real ocean/land/uncovered/non-void box edges and legacy/native-off/`voidAsSea`-off keep the old
+trim-all-void behaviour). Native neighbour view offsets use `SeamlessViewProjection.TryProject` (tileOrigin delta
+preferred, >6 fallback to link, failure fallback) consistently in `WaveEdgeTrim`, `SmoothTerrainSeamCompat` and
+`ShoreBeyond` (including dormant link neighbours), cached per neighbour; legacy/native-off keep `link.offset`.
 `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
 no visible difference under native+Borderless; Borderless keeps its own experimental `Patch_HideHoleShadow`
 off by default. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap

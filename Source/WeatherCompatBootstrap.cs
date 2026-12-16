@@ -23,7 +23,7 @@ namespace RimExodusWaves
     /// 第一次 UpdatePlay（已在所有 Mod 构造与 StaticConstructorOnStartup 之后、首张地图
     /// MapUpdate/Draw 之前，且 LongEventHandler 已不阻塞）才执行真正的绑定/探针安装：
     /// DA/WR 类型缺失（或晚加载）时保留 Installed=false 并按 120 帧节流安全重试，已绑定的部分不重复安装；
-    /// FogColorCompat 尝试一次后即 Installed=true（缺 FogColorChanger 也置 true，避免 bootstrap 卡住）。
+    /// FogColorSeamCompat / SmoothTerrainSeamCompat 尝试一次后即 Installed=true（缺对应外部模组也置 true，避免 bootstrap 卡住）。
     /// </summary>
     internal static class WeatherCompatBootstrap
     {
@@ -133,14 +133,13 @@ namespace RimExodusWaves
 
             if (!DaCloudCompat.Installed) DaCloudCompat.Install(harmony);
             if (!WrNativeFix.Installed) WrNativeFix.Install(harmony);
-            if (!FogColorCompat.Installed) FogColorCompat.Install(harmony);
             if (!FogColorSeamCompat.Installed) FogColorSeamCompat.Install(harmony);
             if (!SmoothTerrainSeamCompat.Installed) SmoothTerrainSeamCompat.Install(harmony);
 #if RIMEXODUS_DEV_PROBES
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
             if (!WrMultiMapProbe.Installed) WrMultiMapProbe.Install(harmony);
 #endif
-            var allReady = DaCloudCompat.Installed && WrNativeFix.Installed && FogColorCompat.Installed
+            var allReady = DaCloudCompat.Installed && WrNativeFix.Installed
                 && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed;
             if (!loggedSummary || (allReady && !loggedReadySummary))
             {
@@ -153,8 +152,6 @@ namespace RimExodusWaves
                         + " " + DaCloudCompat.StatusSummary()
                         + " wrNativeMultiMap=" + settings?.wrNativeMultiMap
                         + " " + WrNativeFix.StatusSummary()
-                        + " fogColorHotfix=" + settings?.fogColorHotfix
-                        + " " + FogColorCompat.StatusSummary()
                         + " fogColorSeamFix=" + settings?.fogColorSeamFix
                         + " " + FogColorSeamCompat.StatusSummary()
                         + " smoothTerrainSeamFix=" + settings?.smoothTerrainSeamFix

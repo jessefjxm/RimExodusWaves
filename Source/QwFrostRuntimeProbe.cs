@@ -22,9 +22,9 @@ namespace RimExodusWaves
     /// 行格式（空格分隔 key=value）：
     ///   F frame= native= active= hostUid= stateCount= curState= snowBound= status=
     ///   L frame= map= role=host|neighbor|unknown call=pass|frost|skip|off|legacy host= plan= scope=
-    ///   N frame= map= host= result=draw|skip:&lt;reason&gt; view=x,z,w,h envTemp= envHour= stateUid= stateMap= calls= drawFrostCalls=
+    ///   N frame= map= host= result=draw|skip:&lt;reason&gt; view=x,z,w,h envTemp= envHour= envSource= effectiveTemp= frostFactor= stateUid= stateMap= calls= drawFrostCalls=
     ///   D frame= phase=prefix|prefix-inactive|finalizer|finalizer-inactive|prefix-failed map= role= host=
-    ///           stateBefore= stateAfter= stateNow= stateCount= swapped= slots= frostShare= frostBlocks= envTemp= envHour=
+    ///           stateBefore= stateAfter= stateNow= stateCount= swapped= slots= frostShare= frostBlocks= envTemp= envHour= envSource= effectiveTemp= frostFactor=
     ///   S frame= event=create|remove|clear|initfail map= state= count= cur= detail=
     ///   P frame= neighbor= host= nCell=x,z hCell=x,z world=wx,wz pN= pH= match= snowN= snowH= snowSame=
     /// 行数：F 最多 500 行；事件行持续写直到 MaxBytes=8MB（到达后写 # cap 并停）。
@@ -309,10 +309,13 @@ namespace RimExodusWaves
                     nDraws[uid] = draws;
                 }
                 var host = map != null ? QwFrostGlobal.ProbeHost(map) : null;
-                if (env == null) env = QwFrostGlobal.ProbeReadEnv(host ?? map);
                 BindQW();
-                var envTemp = ReadEnvFloat(env, envTempField);
-                var envHour = ReadEnvFloat(env, envHourField);
+                // F1：不要在此调用 QWEffects.Read（那是 QW 共享 envCache，会在原 DrawFrost 前覆盖 Env.temp）；
+                // 全部从 QwFrostGlobal 的 per-map 状态读取。
+                var envTemp = map != null ? QwFrostGlobal.ProbeEnvTempFor(map) : float.NaN;
+                if (float.IsNaN(envTemp)) envTemp = ReadEnvFloat(env, envTempField);
+                var envHour = map != null ? QwFrostGlobal.ProbeEnvHourFor(map) : float.NaN;
+                if (float.IsNaN(envHour)) envHour = ReadEnvFloat(env, envHourField);
                 var stateId = map != null ? QwFrostGlobal.ProbeStateIdFor(map) : -1;
                 var stateMap = map != null ? QwFrostGlobal.ProbeStateMapUidFor(map) : -1;
                 line.Clear();
@@ -328,6 +331,9 @@ namespace RimExodusWaves
                     line.Append('-');
                 line.Append(" envTemp=").Append(Num(envTemp));
                 line.Append(" envHour=").Append(Num(envHour));
+                line.Append(" envSource=").Append(map != null ? QwFrostGlobal.ProbeEnvSourceFor(map) : "?");
+                line.Append(" effectiveTemp=").Append(Num(map != null ? QwFrostGlobal.ProbeEffectiveTempFor(map) : float.NaN));
+                line.Append(" frostFactor=").Append(Num(map != null ? QwFrostGlobal.ProbeFrostFactorFor(map) : float.NaN));
                 line.Append(" stateUid=").Append(stateId.ToString(Inv));
                 line.Append(" stateMap=").Append(stateMap.ToString(Inv));
                 line.Append(" calls=").Append(calls.ToString(Inv));
@@ -353,10 +359,10 @@ namespace RimExodusWaves
                 if (phase == "finalizer" && !lastPrefixActive) finalPhase = "finalizer-inactive";
                 var host = map != null ? QwFrostGlobal.ProbeHost(map) : null;
                 var role = host == null || map == null ? "?" : (ReferenceEquals(map, host) ? "host" : "neighbor");
-                var env = QwFrostGlobal.ProbeReadEnv(host ?? map);
                 BindQW();
-                var envTemp = ReadEnvFloat(env, envTempField);
-                var envHour = ReadEnvFloat(env, envHourField);
+                // F1：禁止在 prefix 内调用 QWEffects.Read（会覆盖共享 envCache.temp）；从 per-map 状态读。
+                var envTemp = map != null ? QwFrostGlobal.ProbeEnvTempFor(map) : float.NaN;
+                var envHour = map != null ? QwFrostGlobal.ProbeEnvHourFor(map) : float.NaN;
                 line.Clear();
                 line.Append("D frame=").Append(frame.ToString(Inv));
                 line.Append(" phase=").Append(finalPhase ?? "?");
@@ -373,6 +379,9 @@ namespace RimExodusWaves
                 line.Append(" frostBlocks=").Append(ReadFrostBlocks().ToString(Inv));
                 line.Append(" envTemp=").Append(Num(envTemp));
                 line.Append(" envHour=").Append(Num(envHour));
+                line.Append(" envSource=").Append(map != null ? QwFrostGlobal.ProbeEnvSourceFor(map) : "?");
+                line.Append(" effectiveTemp=").Append(Num(map != null ? QwFrostGlobal.ProbeEffectiveTempFor(map) : float.NaN));
+                line.Append(" frostFactor=").Append(Num(map != null ? QwFrostGlobal.ProbeFrostFactorFor(map) : float.NaN));
                 Emit();
                 if (phase == "finalizer") lastPrefixMap = null;
             }

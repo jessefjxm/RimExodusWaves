@@ -30,9 +30,14 @@ namespace RimExodusWaves
     ///      authority 只读镜像；不可用回退本图 snowGrid 并记一次日志），patch 噪声改用 canonical 世界坐标 +
     ///      世界种子（不再用 map.uniqueID/本地 x,z）；非本类启用（legacy/setting off/门控）时两个 helper
     ///      精确复现原公式与原 snowGrid 读取，保证零行为。
-    ///   4. 聚焦图环境：邻图霜的 Env 取 frame host 的 QWEffects.Read(host)（temp/hour/sun/snow 与 host 一致），
-    ///      shadowDir/Len 取 host 太阳；Shaded 的屋顶/建筑/树仍按各自 map（原 DrawFrost 内用 map 参数）。
-    ///   5. 生命周期：Map.Dispose / Current.Game 清理 per-map frost 状态；无每帧分配（槽位强类型，无反射装箱）。
+    ///   4. 按图气候 + F1 6h 渐退（task-51）：每张图（host/邻图）都用自己的 QWEffects.Read(map) 取
+    ///      temp/hour/sun/snow/rain；读失败回退 frame host（warning once，探针 envSource=host）。每图维护
+    ///      effectiveTemp（游戏 tick 线性 4°C/6h 趋近实际温度；暂停不推进）；DrawFrost 期间只临时把该 Env.temp
+    ///      换成 effectiveTemp，finalizer/catch 立即还原（不改 QW 源，Env 其余字段/终态不变；无 Env 克隆/无每帧分配）。
+    ///      host 仅保留跨图 shadowDir/Len（取 host 太阳）；
+    ///      Shaded 的屋顶/建筑/树仍按各自 map；世界霜斑/RE 全局雪/按图 state swap 不变。
+    ///   5. 生命周期：Map.Dispose / Current.Game 清理 per-map frost 状态（含 effectiveTemp）；
+    ///      无每帧分配（槽位/Env.temp 访问器强类型编译 delegate；不传 object[] __args、不克隆 Env）。
     ///
     /// 设置：`qwFrostGlobal`（默认 true；旧 Config 缺省 true）；反门控 `%TEMP%\rex-qw-frost-global-off`（30 帧节流）。
     /// 启动 summary `qwFrost=global|hostOnly|off|missing`：
@@ -44,6 +49,14 @@ namespace RimExodusWaves
         private const int GateCheckFrames = 30;
         private const float ChunkStaleSeconds = 1.5f;
         private const float ChunkStaleReal = 1.5f;
+        // F1（task-51）：每图有效温度以 4°C / 6 游戏小时线性趋近实际温度（-2→2 约 6h；2→-2 同样 6h）。
+        private const float TicksPerGameHour = 2500f;
+        private const float FrostFadeHours = 6f;
+        private const float FrostTempSpanC = 4f;
+        private const float FrostTempRatePerTick = FrostTempSpanC / (FrostFadeHours * TicksPerGameHour);
+        private const int EnvSourceUnknown = 0;
+        private const int EnvSourceMap = 1;
+        private const int EnvSourceHost = 2;
 
         internal static bool Installed { get; private set; }
         internal static bool Bound { get; private set; }
@@ -89,6 +102,37 @@ namespace RimExodusWaves
         {
             try { return map != null && readEnvDelegate != null ? readEnvDelegate(map) : null; }
             catch { return null; }
+        }
+        internal static float ProbeEnvTempFor(Map map)
+        {
+            try { return map != null && states.TryGetValue(map, out var s) ? s.EnvTemp : float.NaN; }
+            catch { return float.NaN; }
+        }
+        internal static float ProbeEnvHourFor(Map map)
+        {
+            try { return map != null && states.TryGetValue(map, out var s) ? s.EnvHour : float.NaN; }
+            catch { return float.NaN; }
+        }
+        internal static float ProbeEffectiveTempFor(Map map)
+        {
+            try { return map != null && states.TryGetValue(map, out var s) ? s.EffectiveTemp : float.NaN; }
+            catch { return float.NaN; }
+        }
+        internal static float ProbeFrostFactorFor(Map map)
+        {
+            try { return map != null && states.TryGetValue(map, out var s) ? FrostFactorForTemp(s.EffectiveTemp) : float.NaN; }
+            catch { return float.NaN; }
+        }
+        internal static string ProbeEnvSourceFor(Map map)
+        {
+            try
+            {
+                if (map == null || !states.TryGetValue(map, out var s)) return "?";
+                if (s.EnvSourceKind == EnvSourceMap) return "map";
+                if (s.EnvSourceKind == EnvSourceHost) return "host";
+                return "?";
+            }
+            catch { return "?"; }
         }
 #endif
 
@@ -138,6 +182,9 @@ namespace RimExodusWaves
         private static Func<CellRect> viewRectDelegate;
         private static Func<object> settingsObjectGetter;
         private static Func<object, bool> frostSettingGetter;
+        private static Func<object, float> envGetTemp;
+        private static Func<object, float> envGetHour;
+        private static Action<object, float> envSetTemp;
         private static AccessTools.FieldRef<Vector2> shadowDirAccess;
         private static AccessTools.FieldRef<float> shadowLenAccess;
         private static AccessTools.FieldRef<float> frostMatAlphaAccess;
@@ -161,6 +208,14 @@ namespace RimExodusWaves
         {
             internal Map Map;
             internal int Id;
+            // F1（task-51）：每图霜有效温度（游戏 tick 线性趋近实际温度）；无 Env 克隆/无每帧分配。
+            internal float EnvTemp = float.NaN;
+            internal float EnvHour = float.NaN;
+            internal float EffectiveTemp;
+            internal int LastTicks;
+            internal bool TempInitialized;
+            internal int EnvSourceKind = EnvSourceUnknown;
+            internal int PendingEnvSourceKind = EnvSourceUnknown;
         }
 
         private struct FrostSwap
@@ -168,6 +223,10 @@ namespace RimExodusWaves
             internal FrostState Previous;
             internal FrostState Current;
             internal bool Swapped;
+            // F1：DrawFrost 期间临时把该图 Env.temp 换成 effectiveTemp，finalizer/catch 立即还原原值。
+            internal object Env;
+            internal float OriginalEnvTemp;
+            internal bool EnvTempSwapped;
         }
 
         private abstract class Slot
@@ -365,6 +424,8 @@ namespace RimExodusWaves
                 }
 
                 environmentType = effectsType.GetNestedType("Env", BindingFlags.Public | BindingFlags.NonPublic);
+                var envTempField = environmentType?.GetField("temp", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                var envHourField = environmentType?.GetField("hour", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 drawFrostMethod = AccessTools.Method(landscapeType, "DrawFrost",
                     new[] { typeof(Map), typeof(CellRect), environmentType });
                 scanFrostChunkMethod = AccessTools.Method(landscapeType, "ScanFrostChunk", new[]
@@ -382,6 +443,8 @@ namespace RimExodusWaves
 
                 var missing = "";
                 if (environmentType == null) missing += " QWEffects.Env;";
+                if (envTempField == null) missing += " Env.temp;";
+                if (envHourField == null) missing += " Env.hour;";
                 if (drawFrostMethod == null) missing += " QWLandscape.DrawFrost;";
                 if (scanFrostChunkMethod == null) missing += " QWLandscape.ScanFrostChunk;";
                 if (syncGameMethod == null) missing += " QWLandscape.SyncGame;";
@@ -405,6 +468,16 @@ namespace RimExodusWaves
                 viewRectDelegate = CompileCellRect(viewRectGetter);
                 settingsObjectGetter = CompileStaticFieldGetter<object>(settingsField);
                 frostSettingGetter = CompileInstanceFieldGetter<bool>(frostField, settingsType);
+                envGetTemp = CompileInstanceFieldGetter<float>(envTempField, environmentType);
+                envGetHour = CompileInstanceFieldGetter<float>(envHourField, environmentType);
+                envSetTemp = CompileInstanceFloatSetter(envTempField, environmentType);
+                if (envGetTemp == null || envGetHour == null || envSetTemp == null)
+                {
+                    Bound = false;
+                    BindFailure = "missing: env temp/hour accessor compile";
+                    LogBindFailure();
+                    return;
+                }
 
                 BindOrigin();
                 BindSlots();
@@ -574,6 +647,19 @@ namespace RimExodusWaves
             if (!typeof(T).IsValueType) il.Emit(OpCodes.Castclass, typeof(T));
             il.Emit(OpCodes.Ret);
             return (Func<object, T>)dm.CreateDelegate(typeof(Func<object, T>));
+        }
+
+        private static Action<object, float> CompileInstanceFloatSetter(FieldInfo field, Type declaring)
+        {
+            if (field == null || declaring == null) return null;
+            var dm = NewDynamic("qwFrost_set_" + field.Name, typeof(void), new[] { typeof(object), typeof(float) });
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, declaring);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Stfld, field);
+            il.Emit(OpCodes.Ret);
+            return (Action<object, float>)dm.CreateDelegate(typeof(Action<object, float>));
         }
 
         private static Func<Map, Vector2> CompileVector2Map(MethodInfo method)
@@ -898,6 +984,13 @@ namespace RimExodusWaves
 
         private static void EndSwap(FrostSwap swap)
         {
+            // F1：先还原 DrawFrost 期间临时替换的 Env.temp（即使未发生 state swap 也要还原）。
+            try
+            {
+                if (swap.EnvTempSwapped && swap.Env != null && envSetTemp != null)
+                    envSetTemp(swap.Env, swap.OriginalEnvTemp);
+            }
+            catch { }
             if (!swap.Swapped || swap.Current == null) return;
             try
             {
@@ -1028,8 +1121,106 @@ namespace RimExodusWaves
             catch { }
         }
 
+        // ---- F1（task-51）：按图气候 + 6 游戏小时线性渐退/形成 ----
+
+        /// <summary>6h 线性趋近：每 tick 4°C/15000 = 0.0002667°C；deltaTicks=0（暂停）不推进。</summary>
+        internal static float StepEffectiveTemp(float effective, float actual, int deltaTicks)
+        {
+            if (float.IsNaN(actual)) return float.IsNaN(effective) ? 0f : effective;
+            if (float.IsNaN(effective)) return actual;
+            if (deltaTicks <= 0) return effective;
+            var step = deltaTicks * FrostTempRatePerTick;
+            if (effective < actual)
+            {
+                var next = effective + step;
+                return next >= actual ? actual : next;
+            }
+            if (effective > actual)
+            {
+                var next = effective - step;
+                return next <= actual ? actual : next;
+            }
+            return actual;
+        }
+
+        /// <summary>与 QW DrawFrost 的 num=clamp01((2-temp)/5) 同式；0=无霜，-2°C=0.8，-3°C 及以下=1。</summary>
+        internal static float FrostFactorForTemp(float temp)
+        {
+            return Mathf.Clamp01((2f - temp) / 5f);
+        }
+
+        private static bool TryReadMapEnv(Map map, out object env)
+        {
+            env = null;
+            if (map == null || readEnvDelegate == null) return false;
+            try { env = readEnvDelegate(map); }
+            catch { env = null; }
+            return env != null;
+        }
+
+        /// <summary>
+        /// F1：每图优先读自己的 QWEffects.Read(map)（temp/hour/sun/snow/rain 均为本图）；读失败回退 frame host（warning once）。
+        /// 返回实际 Env 对象；effective temp 在 UpdateEffectiveTemp 中单独计算，DrawFrost 期间只临时替换 Env.temp 并还原。
+        /// </summary>
+        private static bool ResolveMapEnv(Map map, out object env, out int sourceKind)
+        {
+            env = null;
+            sourceKind = EnvSourceMap;
+            if (TryReadMapEnv(map, out env)) return true;
+            var host = ResolveFrameHost(map);
+            if (host == null) host = map;
+            if (TryReadMapEnv(host, out env))
+            {
+                sourceKind = EnvSourceHost;
+                if (!loggedEnvironmentFallback)
+                {
+                    loggedEnvironmentFallback = true;
+                    Log.Warning("[RimExodus.Compat] QW frost global: map env read failed; using frame host env fallback for this call.");
+                }
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>每图 effective temp：首帧=实际温度；之后按 TicksGame 线性 4°C/6h 趋近实际温度（暂停 delta=0 不推进）。</summary>
+        private static bool UpdateEffectiveTemp(FrostState state, object env, int sourceKind)
+        {
+            if (state == null || env == null || envGetTemp == null) return false;
+            try
+            {
+                var temp = envGetTemp(env);
+                if (float.IsNaN(temp) || float.IsInfinity(temp)) temp = state.TempInitialized ? state.EnvTemp : 0f;
+                var ticks = 0;
+                try
+                {
+                    var tm = Find.TickManager;
+                    if (tm != null) ticks = tm.TicksGame;
+                }
+                catch { ticks = 0; }
+                if (!state.TempInitialized || ticks < state.LastTicks)
+                {
+                    state.EffectiveTemp = temp;
+                    state.TempInitialized = true;
+                }
+                else
+                {
+                    state.EffectiveTemp = StepEffectiveTemp(state.EffectiveTemp, temp, ticks - state.LastTicks);
+                }
+                state.LastTicks = ticks;
+                state.EnvTemp = temp;
+                if (envGetHour != null)
+                {
+                    var hour = envGetHour(env);
+                    if (!float.IsNaN(hour)) state.EnvHour = hour;
+                }
+                state.EnvSourceKind = sourceKind;
+                return true;
+            }
+            catch { return false; }
+        }
+
         // ---- Harmony patches ----
-        private static bool DrawFrostPrefix(Map __0, out FrostSwap __state)
+        private static bool DrawFrostPrefix(Map __0, object __2, out FrostSwap __state)
         {
             __state = default;
             try
@@ -1053,6 +1244,26 @@ namespace RimExodusWaves
                     return false;
                 }
                 SetShadowFor(__0);
+                // F1：host 原始 QW DrawFrost 与邻图 DrawFrostForMap 都传入该图自己的 Env（hour/sun/snow/rain 原样）；
+                // DrawFrost 期间只临时替换 Env.temp=effectiveTemp，finalizer/catch 立即还原（不改 QW envCache 终态）。
+                if (__2 != null)
+                {
+                    var envState = __state.Current ?? currentState;
+                    if (envState != null)
+                    {
+                        var sourceKind = envState.PendingEnvSourceKind != EnvSourceUnknown
+                            ? envState.PendingEnvSourceKind : EnvSourceMap;
+                        envState.PendingEnvSourceKind = EnvSourceUnknown;
+                        if (UpdateEffectiveTemp(envState, __2, sourceKind) && envSetTemp != null)
+                        {
+                            var originalTemp = envGetTemp(__2);
+                            envSetTemp(__2, envState.EffectiveTemp);
+                            __state.Env = __2;
+                            __state.OriginalEnvTemp = originalTemp;
+                            __state.EnvTempSwapped = true;
+                        }
+                    }
+                }
 #if RIMEXODUS_DEV_PROBES
                 try { QwFrostRuntimeProbe.Draw("prefix", __0, probeBefore, ProbeCurrentStateId, __state.Swapped); } catch { }
 #endif
@@ -1465,28 +1676,24 @@ namespace RimExodusWaves
                 }
 
                 try { syncGameDelegate(); } catch { }
-                var host = ResolveFrameHost(map);
-                if (host == null) host = map;
-                object env = null;
-                try { env = readEnvDelegate(host); }
-                catch { env = null; }
-                if (env == null)
-                {
-                    try { env = readEnvDelegate(map); }
-                    catch { env = null; }
-                    if (env != null && !loggedEnvironmentFallback)
-                    {
-                        loggedEnvironmentFallback = true;
-                        Log.Warning("[RimExodus.Compat] QW frost global: host env read failed; using neighbor map env for this call.");
-                    }
-                }
-                if (env == null)
+                // F1：邻图用该图自己的 Env（失败回退 host）；effective temp 在 DrawFrostPrefix（及此处供探针）计算。
+                if (!ResolveMapEnv(map, out var env, out var sourceKind) || env == null)
                 {
 #if RIMEXODUS_DEV_PROBES
                     try { QwFrostRuntimeProbe.Neighbor(map, "skip:env-null", default(CellRect), null); } catch { }
 #endif
                     return;
                 }
+                var envState = GetOrCreateState(map);
+                if (envState == null)
+                {
+#if RIMEXODUS_DEV_PROBES
+                    try { QwFrostRuntimeProbe.Neighbor(map, "skip:env-null", default(CellRect), null); } catch { }
+#endif
+                    return;
+                }
+                UpdateEffectiveTemp(envState, env, sourceKind);
+                envState.PendingEnvSourceKind = sourceKind;
                 if (viewRectDelegate == null || drawFrostDelegate == null)
                 {
 #if RIMEXODUS_DEV_PROBES

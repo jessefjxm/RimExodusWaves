@@ -43,7 +43,7 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 | 冬天邻居地图不下雪 | ①`SectionLayer_Snow` 不在白名单；②邻图被降频时 `snowGrid` 可能一直是 0（**全速 tick 已归 Borderless**） | 补层 + **临时镜像雪深**：把宿主图对应格的雪深写进邻图 `snowGrid`，重建雪层后原样还原（不改存档、无副作用） |
 | 雪檐 / 树上的雪在邻居上没有 | `SnowOnTrees.TraufenSchicht` 不在白名单 | 按类型名补收（装了 Weather Reimagined 才生效） |
 | WR 阴影不画在邻居上 | `SchattenSchicht` / `LiveSchatten` 重写 `DrawLayer`（Graphics.DrawMesh），不在子网格里 | 用 `MapDrawCapture` 捕获绘制、乘邻图平移矩阵后交给主 mod 的 framework 命令队列 |
-| `FogColorChanger` 自动雾色在邻图接缝被硬分成左右两半 | 每图按自己的 palette/本地坐标给 fog mesh 上色，RE `FogSeamAlign` 又共享雾格 | `FogColorSeamCompat`（`fogColorSeamFix`，默认开，native-only）：邻图 fog 用聚焦图 palette 按世界坐标重着色；现有 fog 层直接重着色，不标脏/不重建 |
+| `FogColorChanger` 自动雾色在邻图接缝被硬分成左右两半 | 每图按自己的 palette/本地坐标给 fog mesh 上色，RE `FogSeamAlign` 又共享雾格 | `FogColorSeamCompat`（`fogColorSeamFix`，默认开，native-only）：**focus 地图 footprint 内**用聚焦图 palette（接缝连续）、**footprint 外**用该 fog section 所属图自己的 palette（避免 focus palette 越界 clamp 黑）；现有 fog 层直接重着色，不标脏/不重建 |
 
 ---
 
@@ -159,10 +159,10 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
 | DA 天气呈现共享（A2-DA，固定开、无 UI） | 开 | 外部模组兼容（bug232）：native + Borderless 开 + DA 已装时，DA `MapComponent_Atmosphere.Draw` 临时使用按相机 24 格权重混合的 `cloudCover/cloudDarkness/haze/hazeTint/precip`（2s 缓动）；不改 DA 模拟/存档/材质；反门控 `%TEMP%\rex-da-weather-blend-off`；不共享 DA events/WR 自有 overlay |
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
-| FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：邻图 FogOfWar 用聚焦图 palette 按世界坐标重着色（保留 alpha）；首次绑定/焦点切换/Changed/设置开启时直接重着色现有 fog 层 mesh（不标脏/不重建）；仅 native + 自动雾色模式生效 |
+| FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：邻图 FogOfWar 混合 palette——focus 地图 footprint 内用聚焦图 palette（接缝连续）、外部用本图 palette（不 clamp 黑）；保留 alpha；首次绑定/焦点切换/Changed/设置开启时直接重着色现有 fog 层 mesh（不标脏/不重建）；仅 native + 自动雾色模式生效 |
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
 | Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) / QWSky.Draw(Map, QWSettings) 只在 native 逐图 scope 里对真实 frame host 执行，邻图跳过（修 bug230 暂停白霜/云影单双层 toggle）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
-| Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、host 环境；rainbow/shafts/QWSky 仍 host-only）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
+| Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231+F1：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、**按图气候 env + 6h 线性渐退**；rainbow/shafts/QWSky 仍 host-only）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
@@ -224,8 +224,18 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 > MapRef.Map` 只读镜像 authority（共享格按 AuthMap→AuthIndex 读 authority 图 snowGrid 深度；与 `ApplySection`/
 > `SeamSnowOwnerFill` 的可见雪一致）；非共享/未参与地图用本图 snowGrid；`WorldSnowField` 未绑定/未激活/异常时
 > 回退本图 snowGrid 并只记一次警告；不写 snowGrid/存档。
-> **聚焦图环境**：邻图霜的 Env 直接取 `QWEffects.Read(frame host)`（temp/hour/sun/snow 与 host 一致；`Shaded` 仍按
-> 各 map 屋顶/建筑/树）；shadowDir/Len 取 host 太阳（每帧缓存一次）；不调用原 `QWLandscape.Draw`，host 照常原 Draw。
+> **按图气候 + 6h 渐退（F1，task-51）**：每张图（host 与邻图）都用**自己的** `QWEffects.Read(map)` 取 temp/hour/sun/snow/rain
+> （map Env 读失败回退 frame host，warning once，探针 `envSource=host`）；每图 `FrostState` 维护 `envTemp`/`effectiveTemp`
+> （游戏 tick 线性 4°C/6 游戏小时趋近实际温度：-2→2 约 6h，2→-2 约 6h；**暂停 `TicksGame` 不推进**，残霜在暂停时保持，
+> 恢复游戏时间后渐退/形成）；**不克隆 Env**：`DrawFrost` 期间只临时把该图 Env 的 `temp` 换成 effectiveTemp，
+> finalizer/catch 立即还原（hour/sun/snow/rain 就用该图自己的 Env 原值；不修改 QW envCache 终态）。host 原调用由
+> `DrawFrostPrefix(Map __0, object __2, out FrostSwap)` 取 env 并临时换 temp；邻图 `DrawFrostForMap` 传本图 Env，
+> prefix 用同一路径；**无 `object[] __args`、无 Env 克隆、无每帧分配**（Env.temp 访问器编译 delegate）。
+> `Shaded` 仍按各 map 屋顶/建筑/树；**host 只保留跨图 shadowDir/Len**（取 host 太阳，每帧缓存一次）；不调用原
+> `QWLandscape.Draw`，host 照常原 Draw。`Map.Dispose`/`Current.Game` 清理含 effectiveTemp 的 per-map 状态。
+> 探针 `QwFrostRuntimeProbe` 的 N/D 追加 `envSource=`、`effectiveTemp=`、
+> `frostFactor=`（`envTemp` 改为该图实际温度；`frostFactor=clamp01((2-effectiveTemp)/5)`，-2°C≈0.8、2°C=0），L/N/D/S/P
+> 其余字段保持。
 > 启动 summary 追加 `qwFrostGlobal=… qwFrost=global|hostOnly|off|missing`（missing=QW 缺失/未绑定；off=hostOnly 关闭；
 > hostOnly=全局霜关/门控关/绑定失败；global=生效）。离线探针 `work/bug231/impl/probe/QwFrostProbe` 覆盖：
 > 实际 QW 1.1.13 DLL 上 patch 绑定（含 ScanFrostChunk transpiler 真实 IL 栈校验通过、DrawFrost prefix+finalizer、
@@ -385,22 +395,29 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
 - 做法（软依赖反射；`Source/FogColorSeamCompat.cs`，无编译期 FogColorChanger 引用）：
   - Harmony Prefix（`Priority.First`）接管 `FogColorChanger.FogMeshUpdate.Recolor(SectionLayer_FogOfWar, Palette)`：
     取真实聚焦图 `Current.Game.CurrentMap`（不能用被 `MapRenderScope` 重定向的 `Find.CurrentMap`）；若 `section.map == focus`
-    放行原方法（聚焦图画面零改动）；否则用**聚焦图 palette** 按世界坐标重着色邻图 fog 子网格：
-    `world = (v.x + origin(map).x - origin(focus).x, v.z + origin(map).y - origin(focus).y)`，双线性公式与
-    `Palette.Sample` 完全一致；保留原 alpha；仅处理 `material == MatBases.FogOfWar && !disabled && mesh != null`；
+    放行原方法（聚焦图画面零改动）；否则用**混合 palette** 重着色邻图 fog 子网格（bug233/task-51）：
+    `focus = (v.x + origin(map).x - origin(focus).x, v.z + origin(map).y - origin(focus).y)`；
+    - 若 `focus` 落在 **focus 地图 footprint**（focus 本地 `[0, map.Size.x] × [0, map.Size.z]`）内 → 用 **focus palette** 双线性采样
+      （共享格/接缝与聚焦图一致）；
+    - 否则（focus 地图外）→ 用该 fog section **所属地图自己的 palette**（`RecolorPrefix` 的 `palette` 参数，map 本地坐标
+      `v.x/v.z`），不再 clamp 到 focus palette 边缘（修 bug233 邻图越界被涂暗/黑）；
+    双线性公式与 `Palette.Sample` 完全一致；保留原 alpha；仅处理 `material == MatBases.FogOfWar && !disabled && mesh != null`；
     `mesh.mesh.SetColors`；异常/反射缺失回退原方法或原 palette，绝不崩溃/白雾。
   - 失效/刷新（task-26 性能修正）：**不再调用 `FogMeshUpdate.MarkDirty` 标脏任何地图**。改为 `RecolorExistingFogLayers()`：
     遍历 `Find.Maps`（含 focus 自身，focus 的 originDelta=0）→ `MapDrawer.sections` → `Section.GetLayer(typeof(SectionLayer_FogOfWar))`
-    → 对现有 `layer.subMeshes` 用与 `RecolorPrefix` 完全相同的子网格/世界坐标/alpha 逻辑 `SetColors` 直接重着色（不重建
-    section、不改 dirtyFlags）；异常保留原 mesh 色。调用点：首次绑定 `initialDirtyPending`、`PollFocus` 焦点切换、
+    → 对现有 `layer.subMeshes` 用与 `RecolorPrefix` 完全相同的混合 palette/世界坐标/alpha 逻辑 `SetColors` 直接重着色（不重建
+    section、不改 dirtyFlags）；**非 focus 图按需调用 `Prepare(map)` 取本图 palette**（FogColorChanger 自身按图缓存，仅初始/
+    焦点切换/Changed/设置开启时取一次，不每帧重建）；焦点切换后外部区域即恢复本图 palette；异常保留原 mesh 色。
+    调用点：首次绑定 `initialDirtyPending`、`PollFocus` 焦点切换、
     `OnFogChanged`（`LocalRockFog.Changed`，focus palette 变化）、`fogColorSeamFix` 从关到开。日志
     `[RimExodus.Compat] fog color seam compat: recoloured existing fog meshes (maps=N layers=M sections=S)`；
     不再出现 `initial fog dirty on all maps`（此前整图标脏导致 7 图加载后 ~9s 单帧重建卡顿）。
-  - 后续 section 重建仍由 `RecolorPrefix` 处理（focus 放行、邻图用 focus palette 世界坐标重着色）；Changed 处理器仍追加在
-    FogColorChanger 原 handler 之后，原 handler 自己的 focus 标脏行为不变。
+  - 后续 section 重建仍由 `RecolorPrefix` 处理（focus 放行；邻图 focus footprint 内用 focus palette、外部用本图 palette）；
+    Changed 处理器仍追加在 FogColorChanger 原 handler 之后，原 handler 自己的 focus 标脏行为不变。
   - 仅当 `fogColorSeamFix=true` + native 邻图渲染 active + FogColorChanger 自动模式（`settings.IsActive &&
     AutomaticRockColor`）时生效；legacy / Fog 缺失 / 设置关 / 手动或关闭模式零行为。
-  - 预期包络：新聚焦图的岩石色成为共享世界的雾色权威；邻图独有区域 clamp 延拓聚焦图边缘色，保持跨邻图连续。
+  - 预期包络（bug233 修正）：focus 地图 footprint 内由聚焦图岩石/雾色权威保持接缝连续；focus 地图外各图用**自己的**
+    palette，不再 clamp 延拓聚焦图边缘（避免图2 黑/暗区）；焦点切换只改变 focus footprint 内的权威色，外部恢复本图颜色。
 
 ### SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`）
 
@@ -516,7 +533,8 @@ bug231 builds on this for frost only (`qwFrostGlobal`, default on, `%TEMP%\rex-q
 host-only option is on, non-host `QWLandscape.Draw` draws just frost through `QwFrostGlobal.DrawFrostForMap`
 (per-map isolated frost static state swapped around private `DrawFrost`, world-coordinate/world-seed frost patches
 via a `ScanFrostChunk` transpiler, snow exclusion mirrored read-only from RimExodus `WorldSnowField` authority with
-per-map snowGrid fallback, host `QWEffects` environment and sun shadow); rainbow/light shafts/clouds/fog and all
+per-map snowGrid fallback, per-map `QWEffects` climate and a 6-game-hour linear effective-temperature fade/formation
+(host only supplies the shared sun shadow direction); rainbow/light shafts/clouds/fog and all
 `QWSky` draws stay host-only, `qwNativeHostOnly` off disables the takeover entirely, legacy/native-off/QW missing or
 QW frost off are zero-behaviour, and summary adds `qwFrost=global|hostOnly|off|missing`.
 `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
@@ -551,8 +569,10 @@ hotfix mod does not need to be restored.
 Since 2026-12-16 WavesCompat carries two external-mod fixes (both on by default, native-only, zero effect
 when the mod is absent, native rendering is off or the option is disabled):
 - `fogColorSeamFix`: fixes FogColorChanger's automatic rock fog colour being split at neighbour-map seams (bug222).
-  A Harmony prefix on `FogMeshUpdate.Recolor(SectionLayer_FogOfWar, Palette)` recolours neighbour fog meshes with
-  the **focused map's** palette at world coordinates (focus map untouched, alpha preserved); focus palette changes
+  A Harmony prefix on `FogMeshUpdate.Recolor(SectionLayer_FogOfWar, Palette)` recolours neighbour fog meshes with a
+  **hybrid palette**: the focused map's palette inside the focus map footprint (world coordinates, seam continuity),
+  and the fog section's own map palette outside it (bug233: no focus-edge clamp/darkening); focus map untouched,
+  alpha preserved; focus palette changes
   (via `LocalRockFog.Changed`), focus switches (polled on `Game.UpdatePlay` against `Current.Game.CurrentMap`),
   setting on and the first bind directly recolour the **existing** fog layer meshes through `MapDrawer.sections` →
   `Section.GetLayer(typeof(SectionLayer_FogOfWar))` (`RecolorExistingFogLayers`, focus map included with origin

@@ -25,9 +25,9 @@ namespace RimExodusWaves
     /// 里、仍在 MapRenderScope 内，用 `DA_Shaders.MapHaze` 材质副本自绘：
     /// - 每图 own haze/hazeTint 取自该图 DA component 的原 state（不是 blend）；
     /// - 无 fade 边：整图 uniform own haze（复用 MeshPool.wholeMapPlane + 同样 matrix，与原生一致）；
-    /// - 有 fade 边：DaHazeGeometry 按精确 Voronoi 分区 + N=16 级等距条带生成网格（缓存，fade 掩码/
-    ///   多边形/尺寸变化才重建），每级一份 Material（renderQueue 3610），每帧只更新 uniform +
-    ///   提交固定 draw call；
+    /// - 有 fade 边：DaHazeGeometry 按精确 Voronoi 分区 + N=96 级等距条带（0.25 格/级，bug237 由 16 级
+    ///   6 倍提升以消除明显嵌套六边形）生成网格（缓存，fade 掩码/多边形/尺寸变化才重建），每级一份
+    ///   Material（renderQueue 3610），每帧只更新 uniform + 提交固定 draw call；
     /// - 网格坐标与 DA 原生一致：顶点 = map-local - map.Center.ToVector3Shifted()，DrawMesh 位置
     ///   = (center.x, AltitudeFor(31)+0.012, center.z)，UV 沿用 wholeMapPlane 的 0.1/格映射；
     /// - 所有网格向外扩 4 格（ExtensionMargin），让 REF 共享接缝 footprint（1.2 格外推）裁到同一条

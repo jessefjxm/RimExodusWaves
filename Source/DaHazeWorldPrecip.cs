@@ -16,9 +16,10 @@ namespace RimExodusWaves
     /// 并在 EndDraw（同一 MapRenderScope）调用 DrawPrecip：
     /// - 每图 own state 的 precip 层（最多 2 层，读自 orig state）各自按 kind 计算 fade mask：
     ///   fade 边 = 邻图 own state 同 kind intensity &lt; 本图 intensity - 0.01；B = min 邻同 kind intensity；
-    ///   f=min 内侧距离、w=smoothstep(clamp01(f/24))、level= B + (own-B)*smoothstep((k+0.5)/16)；
+    ///   f=min 内侧距离、w=smoothstep(clamp01(f/24))、level= B + (own-B)*smoothstep((k+0.5)/96)；
     /// - 无 fade 边：整图 uniform（复用 MeshPool.wholeMapPlane + 与 DA 原生相同的材质/uniform/位置）；
-    /// - 有 fade 边：复用 DaHazeGeometry 的精确 Voronoi + 16 级条带几何（按 mask 缓存 mesh；材质按层/级缓存），
+    /// - 有 fade 边：复用 DaHazeGeometry 的精确 Voronoi + 96 级条带几何（0.25 格/级；按 mask 缓存 mesh；
+    ///   材质按层/级缓存），
     ///   每级一份 Material，renderQueue 3620+i；Ripples（Rain/Blood, settings.mapRipples）用 MapRipples
     ///   shader、queue 3000、高度 AltitudeFor(8)+0.01，共用同一 geometry/mask/强度缩放。
     /// 全部 uniform/坐标/高度/层逐项照搬 DA MapComponent_Atmosphere.Draw（decomp 行 3194-3242）。

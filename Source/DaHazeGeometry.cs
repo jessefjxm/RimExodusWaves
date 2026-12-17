@@ -20,14 +20,17 @@ namespace RimExodusWaves
     ///   严格覆盖、互不重叠：
     ///     * bucket BUCKET_INTERIOR（-1）：f >= Band，权重 1（ownHaze）；
     ///     * bucket BUCKET_BASE（-2）：f <= 0（多边形外侧的延伸余量，供 REF footprint 裁切），权重 0（B）；
-    ///     * bucket 0..Levels-1：k*step <= f <= (k+1)*step，权重 smoothstep((k+0.5)/Levels)。
+    ///     * bucket 0..Levels-1（Levels=96，step=Band/96=0.25 格）：k*step <= f <= (k+1)*step，
+    ///       权重 smoothstep((k+0.5)/Levels)。
     /// - 所有几何向外扩 ExtensionMargin 格，让 REF 共享接缝 footprint（+1.2 格外推）能裁切到
     ///   同一缝线；超出的部分由 REF 的 MapOverlayClipper 自动裁掉（大跨度平面网格触发）。
     /// </summary>
     internal static class DaHazeGeometry
     {
         internal const float Band = 24f;
-        internal const int Levels = 16;
+        // bug237：16 → 96 级（6 倍；Band=24f 不变 → 0.25 格/层，15 格渐变带约 60 层 > 用户要求 50 层）。
+        // haze（DaHazeWorld）、DA precip/ripple（DaHazeWorldPrecip）共用；WR overlay 解析式 fade 不分级。
+        internal const int Levels = 96;
         internal const float ExtensionMargin = 4f;
         internal const int BucketBase = -2;
         internal const int BucketInterior = -1;

@@ -157,6 +157,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效）；2026-12-16 起 native+`voidAsSea` 下保留「接缝带海水 void」浪顶点；task-33 起方框边 `onEdge` 顶点先映射到 in-bounds 格，仅当该格是合格接缝带海 void 才豁免（真实海/陆/未覆盖/非 void 方框边仍裁）；legacy/native off/`voidAsSea` 关仍全裁；`trimWaveAtMapEdge=false` 仍整体旁路 |
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
 | DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
+| DA 天气呈现共享（A2-DA，固定开、无 UI） | 开 | 外部模组兼容（bug232）：native + Borderless 开 + DA 已装时，DA `MapComponent_Atmosphere.Draw` 临时使用按相机 24 格权重混合的 `cloudCover/cloudDarkness/haze/hazeTint/precip`（2s 缓动）；不改 DA 模拟/存档/材质；反门控 `%TEMP%\rex-da-weather-blend-off`；不共享 DA events/WR 自有 overlay |
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
 | FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：邻图 FogOfWar 用聚焦图 palette 按世界坐标重着色（保留 alpha）；首次绑定/焦点切换/Changed/设置开启时直接重着色现有 fog 层 mesh（不标脏/不重建）；仅 native + 自动雾色模式生效 |
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
@@ -291,7 +292,7 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
   + 单张 ≤2048² RT（A-P2）；`Unpublish` 不让其他图清掉已发布场（A-P3）；云影材质 `_Wind` 换世界风（A-P4）；
   WR 不存在时在 `Map.MapUpdate` Postfix 为 native scope 内每张可见图补 DA `Draw`（邻图只补云影，A-P5）；
   `Current.Game` setter 释放 RT/材质（A-P6）。
-- 每图仍按自己的 `MapVisualState.cloudCover/cloudDarkness` 决定云量/暗度（同天气一致，不同天气允许差异）。
+- `daGlobalCloud` 本身不改 `MapVisualState` 内容；`cloudCover/cloudDarkness` 的**共享呈现**由 A2-DA（见下）单独负责（默认开，可用 `%TEMP%\rex-da-weather-blend-off` 回退到每图自己的值）。
 - 世界风速度对齐（task-39）：方向保留世界种子相位 + Perlin 角度（跨图统一/接缝连续），速度幅度取 DA **宿主地图**当前风
   `|wind|`（`Mathf.Clamp(0.1,1.25)`；旧实现 `0.9*(0.65+0.55*Perlin)` 在 t=0 为 0.882，约宿主 0.43 的 2 倍 → 云影快进）。
   仅 frame host 的 `Prepare(_, wind, ...)` 更新 `targetSpeed`；邻图不覆盖（host 未出现时用邻图 reference 兜底但不落盘，
@@ -303,6 +304,46 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
 - dev 探针（仅 `-p:DevProbes=true`）：`%TEMP%\rex-da-cloud-probe` 存在时写 `%TEMP%\rex-da-cloud-probe.txt`，
   记录每帧每图 Draw/Prepare/Unpublish/DrawQuad/MapUpdate/WeatherManager.DrawAllWeather 计数、inScope、scope/host、
   plan offset、TileOrigin、cover/darkness、RT 尺寸、Blit、原 DA 缓存键 WouldBlit、材质 `_Wind`/全局 field rect 等。
+
+### A2-DA 天气呈现共享（bug232；固定开、无 UI；反门控 `%TEMP%\rex-da-weather-blend-off`）
+
+- 问题：bug232 图1 接缝硬边实机探针确认来自 Dynamic Atmosphere 逐图 `MapComponent_Atmosphere.Draw()`：host map29
+  `Overcast/Clear` 与邻图 map26 `Fog/SnowHard` 的 DA `MapVisualState` 不同（cloud/dark/haze；Fog/SnowHard 的 vanilla
+  overlay 已被 DA 换成 no-op `DA_NullOverlay`；WR 另有自定义雪 overlay）。
+- 做法（软反射 + 编译 delegate；`Source/DaWeatherBlend.cs`，由 `WeatherCompatBootstrap` 延后安装；不改 DA 源码/材质/模拟/存档）：
+  - DA `Draw` Prefix 把组件私有 `state`（readonly 字段，DynamicMethod `stfld`）临时指向本兼容层的 `MapVisualState`
+    混合对象；Postfix/Finalizer 立即还原原对象；DA Draw 每 6 帧内部调用 `Resolve()` 时，Resolve Prefix/Postfix 临时把
+    `state` 换回原对象让 Resolve 正常更新原 state，再换回 blend 并重写展示字段（不丢 Resolve 结果、不污染模拟）。
+  - 参与图 = frame host + 所有 native 可渲染的直接邻居（`SeamlessTileGraph.PopulateNeighbors`，跳过休眠/生成中/投影失败/无效图/层不同）；
+    权重 = 相机中心在参与图 24 格多边形的权重（内 1，外 `max(0,1-d/24)`，按正权重和归一化；复用 `SeamlessPolygonGeometry`/
+    `SeamlessViewProjection`/`SeamlessTileGraph`）。**相机权重 0 但可见的直接邻居仍是参与者**（如 bug232 map28：host29 直接邻居、
+    被 native/WR 逐帧绘制，但相机在 24 格外 → 以 `weight=0` 进入参与集；贡献 0 到 target，仍共享呈现，task-49）。相机/多边形不可用
+    或全 0 时退回 **focus 共享**（host 权重 1，其余可见邻居权重 0 并仍在参与集；探针 `fallback=1`）。**只对参与集 swap**；
+    非参与图即使被 DA Draw 也跳过（探针 `K`）。
+  - 混合字段：`cloudCover`、`cloudDarkness`、`haze`（权重平均）、`hazeTint`（按 `haze*weight` 加权，无雾时按权重平均）、
+    `precip`（按 `PrecipKind` 聚合强度/颜色/size/speed，取最高 2 种写入 blend 的 precip 列表；DA Draw 的 precip 材质上限 2）。
+    `events`（DA 闪电/极光等事件）**不共享**，blend 仍指向当前图原 events 列表；`haze/cloud` 之外 DA 的私有 Resolve 累加字段
+    不使用。
+  - 缓动：tint/glow 之外全部字段同一套 `k=1-exp(-dt/2.0)`（dt clamp 0.25，SnapEpsilon=0.01）；首帧/读档/地图列表变化/
+    门控恢复 snap；切焦只改目标、按 2s 缓动；暂停时 WR `WetterZeichnen` 仍逐帧调 DA Draw，缓动照常推进。
+  - 门控：仅 `SeamlessNativeRendering` 开 + Borderless 总开关开（软反射 `BorderlessSettings.MasterEnabled`）+
+    `Current.Game` 非空/Playing/非长事件/DrawingMap + EH 未激活 + 当前 DA Draw 在 native `MapRenderPlan` scope 且
+    scope.Source 是该图 + 当前图/host 为有效根地表图（非 pocket/Space/非根层/`disableSkyLighting`/有 SkyManager）；
+    legacy/native off/EH/Borderless 关闭/无效图/无 scope → 不 swap，原版 DA。
+  - 反向门控：`%TEMP%\rex-da-weather-blend-off`（30 帧节流；off 时零 swap，恢复/关闭丢弃缓动 snap）。
+  - 失败回退：DA 类型/字段/`Resolve` 签名不匹配或 patch 失败 → `Bound=false`（零行为，DA 原样）；DA 未加载 → 延后重试。
+  - 与 `DaCloudGlobal` 独立：不改其 `daGlobalCloud`/`rex-da-global-cloud-off` 云影/风语义；A2-DA 只临时替换 DA 展示 state，
+    不碰 DA 材质/云场 RT。
+- 覆盖边界/残留：仅 DA Atmosphere 的 cloud/dark/haze/precip；**不覆盖 WR 自有天气 overlay**（`Ueberlagerung_SchneeDicht`
+  等 `SchichtUeberlagerung`/`Freiflaeche` 雪层仍按图绘制，可能仍有硬边）；DA events（闪电/极光等）仍按图；DA 缺失/关闭
+  时零行为。是否彻底修好图1 需实机 A/B（DA 硬边应显著软化，WR 雪 overlay 若主导需另议）。
+- dev 探针（仅 `-p:DevProbes=true`）：门控 `%TEMP%\rex-da-weather-blend-probe` → `%TEMP%\rex-da-weather-blend-probe.txt`；
+  `F`（gateOff/daMissing/bound/active/host/participants/target/eased/swaps/restores/mismatches/resolves/resolveLeaves/snaps/fallback）、
+  `P`（参与图 DA state/weight/neighbor/visible/drawn）、`D`（Draw 前原 state / swap 后 blend state/neighbor/visible/weight）、
+  `R`（Draw 后 restore/afterRestore/neighbor/visible/weight）、`X`（每次 Resolve enter/leave **立即写**，`seq` 配对，
+  `phase=orig|blend` + `state=` 快照，不按帧去重）、`N`（直接邻居每 30 帧：neighbor/visible/projected/eligible/participant/weight/drawn/reason）、
+  `K`（非参与图被跳过）、`E` 事件。
+- 报告/证据：`work/bug232-weather/impl-da/report.md`。
 
 ### WR native 多图兼容（`wrNativeMultiMap`）
 

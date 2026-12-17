@@ -132,6 +132,7 @@ namespace RimExodusWaves
             if (harmony == null) return;
 
             if (!DaCloudCompat.Installed) DaCloudCompat.Install(harmony);
+            if (!DaWeatherBlend.Installed) DaWeatherBlend.Install(harmony);
             if (!WrNativeFix.Installed) WrNativeFix.Install(harmony);
             if (!FogColorSeamCompat.Installed) FogColorSeamCompat.Install(harmony);
             if (!SmoothTerrainSeamCompat.Installed) SmoothTerrainSeamCompat.Install(harmony);
@@ -139,9 +140,10 @@ namespace RimExodusWaves
             if (!QwFrostGlobal.Installed) QwFrostGlobal.Install(harmony);
 #if RIMEXODUS_DEV_PROBES
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
+            if (!DaWeatherBlendProbe.Installed) DaWeatherBlendProbe.Install(harmony);
             if (!WrMultiMapProbe.Installed) WrMultiMapProbe.Install(harmony);
 #endif
-            var allReady = DaCloudCompat.Installed && WrNativeFix.Installed
+            var allReady = DaCloudCompat.Installed && DaWeatherBlend.Installed && WrNativeFix.Installed
                 && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed && QwNativeFix.Installed
                 && QwFrostGlobal.Installed;
             if (!loggedSummary || (allReady && !loggedReadySummary))
@@ -153,6 +155,7 @@ namespace RimExodusWaves
                     var settings = WavesCompatMod.Settings;
                     Log.Message("[RimExodus.Compat] weather compat. daGlobalCloud=" + settings?.daGlobalCloud
                         + " " + DaCloudCompat.StatusSummary()
+                        + " " + DaWeatherBlend.StatusSummary()
                         + " wrNativeMultiMap=" + settings?.wrNativeMultiMap
                         + " " + WrNativeFix.StatusSummary()
                         + " fogColorSeamFix=" + settings?.fogColorSeamFix

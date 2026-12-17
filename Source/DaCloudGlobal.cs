@@ -22,6 +22,7 @@ namespace RimExodusWaves
     /// 方案（plan §2.3-2.6）：
     ///   A-P1 <c>MapComponent_Atmosphere.Draw</c> Prefix：每帧按 Map 去重，native scope 内标记受管上下文；
     ///   A-P2 <c>DA_MapCloudField.Prepare</c> Prefix：受管调用改成世界并集 rect + 世界风 + 单 RT（每帧 ≤1 次 Blit）；
+    ///        世界风只统一方向，速度幅度对齐 DA 宿主地图风（task-39；仅 host Prepare 更新 targetSpeed，邻图不覆盖）；
     ///   A-P3 <c>DA_MapCloudField.Unpublish</c> Prefix：已有全局场发布时不把 Ready 清零；
     ///   A-P4 <c>MapComponent_Atmosphere.DrawQuad</c> Prefix：只对云影材质把 _Wind 换成世界风；
     ///   A-P5 <c>Map.MapUpdate</c> Postfix：WR 不存在时，native scope 中给每张可见图补 DA Draw（邻图只补云影）；
@@ -637,6 +638,10 @@ namespace RimExodusWaves
         private static Vector4 worldWind4;
         private static float worldTime;
         private static bool hasWorldWind;
+        // 2026-12-17（task-39 bug230 第二症状）：世界风速度对齐 DA 宿主地图风幅度。
+        // 仅 frame host 的 Prepare(referenceWind) 更新 targetSpeed；邻图不得覆盖（host 尚未出现时用邻图 reference 兜底但不落盘）。
+        // 0 = 尚未收到 host 速度（首帧/邻图先绘制时使用 reference 或上次 host 速度）。
+        private static float targetSpeed;
 
         internal static bool HasPublished { get; private set; }
         internal static int PublishedFrame { get; private set; } = -1;
@@ -657,12 +662,51 @@ namespace RimExodusWaves
         internal static Vector4 WorldWind4 => worldWind4;
         internal static float WorldTime => worldTime;
         internal static bool HasWorldWind => hasWorldWind;
+        internal static float TargetSpeed => targetSpeed;
 
         [ThreadStatic] private static List<SeamlessTileGraph.NeighborInfo> neighbors;
 
-        internal static bool EnsureOnce(Map map, float t)
+        /// <summary>frame host：REF FrameHost → 真实 Current.Game.CurrentMap → fallback map（native scope 下 Find.CurrentMap 已被改写，不用）。</summary>
+        private static Map ResolveFrameHost(Map fallback)
+        {
+            Map host = null;
+            try { host = MapRuntime.Current?.Rendering?.FrameHost; }
+            catch { host = null; }
+            if (host == null)
+            {
+                try { host = Current.Game?.CurrentMap; }
+                catch { host = null; }
+            }
+            if (host == null || host.Disposed) host = fallback;
+            return host;
+        }
+
+        /// <summary>
+        /// 世界风速度选择（纯函数，供离线探针与 EnsureOnce 共用）：host 用自身 DA 风幅度（clamp 0.1..1.25）并写入
+        /// lastHostSpeed；邻图只用 lastHostSpeed（不覆盖）；host 尚未出现（首帧或邻图先画）时暂用邻图 reference 兜底、
+        /// 不改 lastHostSpeed，host 的 Prepare 之后（同帧后续或下一帧）以 host 为准。
+        /// </summary>
+        internal static float ResolveWorldSpeed(bool isHost, float referenceMagnitude, float lastHostSpeed, out float newHostSpeed)
+        {
+            var clamped = Mathf.Clamp(referenceMagnitude, 0.1f, 1.25f);
+            if (isHost)
+            {
+                newHostSpeed = clamped;
+                return clamped;
+            }
+            newHostSpeed = lastHostSpeed;
+            if (lastHostSpeed > 0f) return lastHostSpeed;
+            return clamped;
+        }
+
+        internal static bool EnsureOnce(Map map, float t, Vector2 referenceWind)
         {
             var frame = Time.frameCount;
+            var host = ResolveFrameHost(map);
+            var isHost = host != null && ReferenceEquals(map, host);
+            // 先更新 host 速度（即使本帧已由邻图先 Prepare 过，host 速度也写入 targetSpeed，下一帧生效，保持每帧 ≤1 Blit）。
+            var speed = ResolveWorldSpeed(isHost, referenceWind.magnitude, targetSpeed, out var newTargetSpeed);
+            targetSpeed = newTargetSpeed;
             if (preparedFrame == frame) return preparedOk;
             preparedFrame = frame;
             preparedOk = false;
@@ -670,18 +714,11 @@ namespace RimExodusWaves
             try
             {
                 if (!DaCloudCompat.Bound) return false;
-                var host = Find.CurrentMap;
-                try
-                {
-                    var frameHost = MapRuntime.Current?.Rendering?.FrameHost;
-                    if (frameHost != null) host = frameHost;
-                }
-                catch { }
                 if (host == null || host.Disposed) host = map;
                 if (!ComputeUnionRect(host, out var rect)) return false;
                 worldRect = rect;
 
-                if (!ComputeWorldWind(t)) return false;
+                if (!ComputeWorldWind(t, speed)) return false;
 
                 if (!EnsureMaterial()) return false;
                 if (!EnsureRT(rect, out var w, out var h)) return false;
@@ -918,7 +955,12 @@ namespace RimExodusWaves
             return new Vector2(Mathf.Round(v.x), Mathf.Round(v.y));
         }
 
-        private static bool ComputeWorldWind(float t)
+        /// <summary>
+        /// 世界风只统一方向（世界种子相位 + 随时间缓慢变化的 Perlin 角度），速度幅度取 DA 宿主地图风
+        /// （task-39：原实现 0.9*(0.65+0.55*Perlin) 约 0.58–1.08、t=0 时 0.882，约宿主地图 0.43 的 2 倍；
+        /// 现直接用 host 传入的参考风幅度 targetSpeed，保持暂停 t=0 的角度/相位公式不变）。
+        /// </summary>
+        private static bool ComputeWorldWind(float t, float speed)
         {
             try
             {
@@ -936,7 +978,7 @@ namespace RimExodusWaves
                 const float PI2 = Mathf.PI * 2f;
                 var angle = phase * PI2
                     + (Mathf.PerlinNoise(t * 0.013f + phase * 7.13f, 0.37f) - 0.5f) * 2.6f;
-                var speed = 0.9f * (0.65f + 0.55f * Mathf.PerlinNoise(t * 0.021f + phase * 3.71f, 0.71f));
+                speed = Mathf.Clamp(speed, 0.1f, 1.25f);
                 worldWind = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * speed;
                 worldWind4 = new Vector4(worldWind.x, worldWind.y, 0f, 0f);
                 worldTime = t;
@@ -1030,6 +1072,7 @@ namespace RimExodusWaves
             worldWind = Vector2.zero;
             worldWind4 = Vector4.zero;
             worldTime = 0f;
+            targetSpeed = 0f;
             worldRect = default;
             HasPublished = false;
             PublishedFrame = -1;
@@ -1149,7 +1192,7 @@ namespace RimExodusWaves
                     return true;
                 }
 
-                var ok = GlobalCloudField.EnsureOnce(map, __2);
+                var ok = GlobalCloudField.EnsureOnce(map, __2, __1);
 #if RIMEXODUS_DEV_PROBES
                 DaCloudProbe.OnPrepare(map, __1, __2, __3, ok);
 #endif

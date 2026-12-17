@@ -262,6 +262,10 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
   WR 不存在时在 `Map.MapUpdate` Postfix 为 native scope 内每张可见图补 DA `Draw`（邻图只补云影，A-P5）；
   `Current.Game` setter 释放 RT/材质（A-P6）。
 - 每图仍按自己的 `MapVisualState.cloudCover/cloudDarkness` 决定云量/暗度（同天气一致，不同天气允许差异）。
+- 世界风速度对齐（task-39）：方向保留世界种子相位 + Perlin 角度（跨图统一/接缝连续），速度幅度取 DA **宿主地图**当前风
+  `|wind|`（`Mathf.Clamp(0.1,1.25)`；旧实现 `0.9*(0.65+0.55*Perlin)` 在 t=0 为 0.882，约宿主 0.43 的 2 倍 → 云影快进）。
+  仅 frame host 的 `Prepare(_, wind, ...)` 更新 `targetSpeed`；邻图不覆盖（host 未出现时用邻图 reference 兜底但不落盘，
+  下一帧以 host 为准）；每帧仍最多 1 次 Blit（key 含最终 worldWind，速度变化才重画；暂停 t=0 稳定后不重画）。
 - 前提：DA 自己的 `enabled / mapEffects / mapCloudShadows / mapFieldTexture` 都开；否则自动让位 DA 原逻辑。
 - 坐标采样分支：云场 rect 有 **L（图本地坐标）** / **W（display 世界坐标）** 两种公式；**默认 W（`UseLocalCoords=false`）**
   （已实机 A/B：同天气跨缝阶跃 W=1.7 与关闭云影基线一致，L=2.3）。`%TEMP%\rex-da-cloud-local` 仅保留作切 L 的 A/B 门控。
@@ -447,8 +451,11 @@ whitelist that keeps neighbour weather, snowfall and lake ice running now lives 
 Dev probes are compiled only with `-p:DevProbes=true`; release builds contain no `%TEMP%` probe IO.
 2026-12-15 weather-mod compatibility (on by default since Slice3; can be disabled per setting or with the
 `%TEMP%\rex-*-off` gates): `daGlobalCloud` makes Dynamic Atmosphere's cloud shadow field world-anchored
-(one RT, one world wind, per-map published rect; default W branch verified against the cloud-shadow-off baseline,
-with `%TEMP%\rex-da-cloud-local` / `%TEMP%\rex-da-global-cloud` / `%TEMP%\rex-da-cloud-global-off` gates);
+(one RT, one world wind direction, per-map published rect; default W branch verified against the cloud-shadow-off baseline,
+with `%TEMP%\rex-da-cloud-local` / `%TEMP%\rex-da-global-cloud` / `%TEMP%\rex-da-cloud-global-off` gates; task-39 aligns the
+world wind **speed magnitude** to the DA frame host map's current wind magnitude — clamped 0.1..1.25 — so shadows move at
+roughly the old per-map DA speed instead of ~2x, while world direction/seam continuity is unchanged; only the frame-host
+Prepare updates the target speed and Blit stays at most once per frame);
 `wrNativeMultiMap` gives Weather Reimagined per-map state under native rendering: B1 `Freiflaeche` masks,
 `Lichtquellen.WetterSetzen` shadow colour, `LiveSchatten.DachZeichnen`, `FeuerSchattenMaske`, `SchattenAtlas.Pflegen`,
 and B2 `Eisdecke` mask/material, `SchneeVorrat` field cache, `SchneeMod.KarteHatSchnee/KarteHatTraufen` caches and

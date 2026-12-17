@@ -160,6 +160,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
 | FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：邻图 FogOfWar 用聚焦图 palette 按世界坐标重着色（保留 alpha）；首次绑定/焦点切换/Changed/设置开启时直接重着色现有 fog 层 mesh（不标脏/不重建）；仅 native + 自动雾色模式生效 |
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
+| Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) / QWSky.Draw(Map, QWSettings) 只在 native 逐图 scope 里对真实 frame host 执行，邻图跳过（修 bug230 暂停白霜/云影单双层 toggle）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
@@ -189,6 +190,18 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 > 每个 section 首次需要 backdrop 时构建一次；ShoreBeyond 活邻居与休眠 link 邻居都走 `ResolveCached`（按 host/neighbor/link
 > 缓存成功投影，失败不缓存）；不逐格投影、不改 legacy 桥/存档/terrainGrid。离线翻转：旧 link-vs-view 13（Trim）/26（Smooth）→
 > 候选 view-vs-view 0。
+>
+> **2026-12-17 bug230-QW（Quiet Wonders native 多图 host-only）**：用户 bug230 地面白色贴片 toggle 根因是 QW frost
+> 单图静态状态被 native 邻图绘制污染（`cloudShadows=False`；legacy 稳定、native 53.6↔54.9 toggle；DA 去掉仍闪、
+> QW frost 关掉消失）。RE native 的 `MapRenderScope` 把 `Find.CurrentMap` 逐图改写成邻图，而 QW 的 `QWLandscape.Draw`
+> （frost/rainbow/shafts）与 `QWSky.Draw`（cloudShadows/fogBanks）以 `map == Find.CurrentMap` 为守卫，导致每张邻图都
+> 执行 Draw，共享静态 `frostBlocks`/`frostDraw`/双缓冲 mesh/`cacheMap` 等被邻图覆盖/交替。`QwNativeFix`（默认开启，
+> 仅 native）：延迟绑定后给 `QWLandscape.Draw(Map)` 与 `QWSky.Draw(Map, QWSettings)` 挂 Harmony Prefix，native 逐图
+> scope 中用 `MapRuntime.Current.Rendering.FrameHost`（失败回退 `Current.Game.CurrentMap`）判定真实 host，非 host map
+> 返回 false 跳过，host 在非 host scope 也跳过；legacy/native off/无 plan/QW 缺失/设置或 `%TEMP%\rex-qw-native-fix-off`
+> 关闭时零行为；不改 QW Tick/设置、不禁用 Frost。启动 summary 增 `qw=hostOnly|off|missing`。已知：其它 QW Draw
+> 入口（Puddles/Life/Extra/Classics/Floors/Stars/Icicles…）本轮未改，若后续仍共享静态状态污染再扩展；离线探针
+> `work/bug230/impl/probe/QwFixProbe` 验证两入口 patch 绑定、host-only 判定真值表、设置/门控与缺失 QW 路径。
 >
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
 > 旧 Config XML 里残留的同名节点会被 RimWorld 的 `Scribe_Values.Look` 按名读取时安全忽略。
@@ -417,6 +430,13 @@ still trimming real ocean/land/uncovered/non-void box edges and legacy/native-of
 trim-all-void behaviour). Native neighbour view offsets use `SeamlessViewProjection.TryProject` (tileOrigin delta
 preferred, >6 fallback to link, failure fallback) consistently in `WaveEdgeTrim`, `SmoothTerrainSeamCompat` and
 `ShoreBeyond` (including dormant link neighbours), cached per neighbour; legacy/native-off keep `link.offset`.
+Quiet Wonders compatibility (`qwNativeHostOnly`, default on, native only): under native per-map scopes REF's
+`MapRenderScope` rewrites `Find.CurrentMap` to each neighbour, so Quiet Wonders' single-map `QWLandscape.Draw(Map)`
+(frost/rainbows/shafts) and `QWSky.Draw(Map, QWSettings)` (cloud shadows/fog banks) used to run for every map and
+overwrite their shared static frost/cloud state (bug230 paused white-patch toggle). `QwNativeFix` prefixes both draw
+entry points and runs them only for the real frame host (`MapRuntime.Current.Rendering.FrameHost`, fallback
+`Current.Game.CurrentMap`), skipping non-host maps and host draws inside neighbour scopes; legacy/native-off/QW
+missing/option or `%TEMP%\rex-qw-native-fix-off` off are zero-behaviour. Other QW draw entry points are not patched yet.
 `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
 no visible difference under native+Borderless; Borderless keeps its own experimental `Patch_HideHoleShadow`
 off by default. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap

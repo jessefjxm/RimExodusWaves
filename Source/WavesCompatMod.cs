@@ -127,6 +127,8 @@ namespace RimExodusWaves
                 "RimExodusWaves_FogColorSeamFixTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_SmoothTerrainSeamFix".Translate(), ref Settings.smoothTerrainSeamFix,
                 "RimExodusWaves_SmoothTerrainSeamFixTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_QwNativeHostOnly".Translate(), ref Settings.qwNativeHostOnly,
+                "RimExodusWaves_QwNativeHostOnlyTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -202,6 +204,9 @@ namespace RimExodusWaves
         // 2026-12-16：SmoothTerrain 接缝 void 修复（SectionLayer_Terrain.Regenerate Prefix Priority 900 先于
         // SmoothTerrain 800，任意 map 的接缝带 void 格临时用邻图真实地形填充，Postfix/Finalizer 立即还原）。
         public bool smoothTerrainSeamFix = true;
+        // 2026-12-17（bug230-QW）：Quiet Wonders native 多图 host-only（QWLandscape.Draw / QWSky.Draw 只让
+        // frame host 执行，邻图跳过，避免静态 frost/云状态被邻图覆盖导致暂停白斑 toggle）。native off/legacy 零行为。
+        public bool qwNativeHostOnly = true;
 
         public bool debugLog = false;
 
@@ -226,6 +231,7 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref wrNativeMultiMap, "wrNativeMultiMap", true);
             Scribe_Values.Look(ref fogColorSeamFix, "fogColorSeamFix", true);
             Scribe_Values.Look(ref smoothTerrainSeamFix, "smoothTerrainSeamFix", true);
+            Scribe_Values.Look(ref qwNativeHostOnly, "qwNativeHostOnly", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             // 2026-12-15（bug213）：seamBandWaves / seamGapSea / seamGapWater / waveInVoid / voidRingWater /
             // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除；

@@ -43,6 +43,8 @@ namespace RimExodusWaves
         private static int probeGateFrame = -99999;
         private static StringBuilder frameSb = new StringBuilder(512);
         private static int probeFrame = -1;
+        private static bool dumpedDefs;
+        private static string lastWeatherCmd;
 
         internal static void Install(Harmony harmony)
         {
@@ -81,6 +83,18 @@ namespace RimExodusWaves
                 else Log.Warning("[RimExodus.Compat] bug235 harness: WR Panner not found");
             }
             catch (Exception e) { Log.Warning("[RimExodus.Compat] bug235 harness WR Panner patch: " + e.Message); }
+            try
+            {
+                var st = AccessTools.TypeByName("LivingWeather.SchichtUeberlagerung");
+                var m = st?.GetMethod("DrawOverlay", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (m != null)
+                {
+                    harmony.Patch(m, prefix: new HarmonyMethod(AccessTools.Method(typeof(Bug235DevHarness), nameof(SchichtPrefix))));
+                    Log.Warning("[RimExodus.Compat] bug235 harness: WR SchichtUeberlagerung patched");
+                }
+                else Log.Warning("[RimExodus.Compat] bug235 harness: WR SchichtUeberlagerung not found");
+            }
+            catch (Exception e) { Log.Warning("[RimExodus.Compat] bug235 harness WR Schicht patch: " + e.Message); }
         }
 
         private static void RefreshProbeGate()
@@ -135,6 +149,22 @@ namespace RimExodusWaves
             catch { }
         }
 
+        internal static void SchichtPrefix(object __instance, Map map)
+        {
+            try
+            {
+                RefreshProbeGate();
+                if (!probeGate) return;
+                if (Time.frameCount != probeFrame) { probeFrame = Time.frameCount; frameSb.Clear(); }
+                AppendStr("S:"); frameSb.Append(__instance != null ? __instance.GetType().Name : "null")
+                    .Append(':').Append(Uid(map))
+                    .Append(":w=").Append(map?.weatherManager?.curWeather?.defName ?? "null")
+                    .Append(":cur=").Append(Uid(Find.CurrentMap))
+                    .Append(" | ");
+            }
+            catch { }
+        }
+
         internal static void PannerPrefix(WeatherOverlayDualPanner __0, Map __1)
         {
             try
@@ -160,6 +190,30 @@ namespace RimExodusWaves
             try
             {
                 RefreshProbeGate();
+                if (probeGate && !dumpedDefs)
+                {
+                    dumpedDefs = true;
+                    try
+                    {
+                        var sb = new StringBuilder();
+                        foreach (var nm in new[] { "Clear", "Overcast", "Fog", "Rain", "SnowGentle", "SnowHard", "FogRain" })
+                        {
+                            var def = DefDatabase<WeatherDef>.GetNamedSilentFail(nm);
+                            if (def == null) continue;
+                            sb.Append(nm).Append("=[");
+                            var ov = def.Worker?.overlays;
+                            if (ov != null)
+                                for (var i = 0; i < ov.Count; i++)
+                                {
+                                    if (i > 0) sb.Append(',');
+                                    sb.Append(ov[i] != null ? ov[i].GetType().FullName : "null");
+                                }
+                            sb.Append("] ");
+                        }
+                        File.AppendAllText(ProbeOut, "# defs " + sb + "\n", new UTF8Encoding(false));
+                    }
+                    catch { }
+                }
                 if (probeGate && frameSb.Length > 0)
                 {
                     frameSb.Insert(0, "FRAME " + Time.frameCount.ToString(Inv) + " focus="
@@ -210,11 +264,13 @@ namespace RimExodusWaves
                 var wantCam = false;
                 float cx = 0f, cz = 0f, csize = 0f;
                 int focusUid = -1;
+                string weatherCmd = null;
                 foreach (var raw in lines)
                 {
                     var line = raw?.Trim();
                     if (string.IsNullOrEmpty(line)) continue;
                     if (line == "pause=1") paused = true;
+                    else if (line.StartsWith("weather=")) weatherCmd = line.Substring(8);
                     else if (line.StartsWith("focus="))
                     {
                         int.TryParse(line.Substring(6), NumberStyles.Integer, Inv, out focusUid);
@@ -274,6 +330,36 @@ namespace RimExodusWaves
                     cz = panZ0 + (panZ1 - panZ0) * s;
                     csize = panSize;
                     wantCam = true;
+                }
+                if (!string.IsNullOrEmpty(weatherCmd) && weatherCmd != lastWeatherCmd)
+                {
+                    lastWeatherCmd = weatherCmd;
+                    try
+                    {
+                        var parts = weatherCmd.Split('@');
+                        var wdef = DefDatabase<WeatherDef>.GetNamedSilentFail(parts[0]);
+                        Map wm = null;
+                        if (parts.Length > 1 && int.TryParse(parts[1], NumberStyles.Integer, Inv, out var wuid))
+                        {
+                            var maps = game.Maps;
+                            for (var i = 0; i < maps.Count; i++)
+                                if (maps[i] != null && maps[i].uniqueID == wuid) wm = maps[i];
+                        }
+                        if (wm == null) wm = game.CurrentMap;
+                        if (wdef != null && wm != null)
+                        {
+                            wm.weatherManager.TransitionTo(wdef);
+                            var maps = game.Maps;
+                            for (var i = 0; i < maps.Count; i++)
+                            {
+                                var m = maps[i];
+                                if (m != null && m.weatherManager != null && m.weatherManager.curWeather == wdef)
+                                    m.weatherManager.curWeatherAge = 4000;
+                            }
+                            Log.Warning("[RimExodus.Compat] bug235 harness: weather " + parts[0] + " applied to uid " + wm.uniqueID);
+                        }
+                    }
+                    catch (Exception e) { Log.Warning("[RimExodus.Compat] bug235 harness weather failed: " + e.Message); }
                 }
                 if (wantCam)
                 {

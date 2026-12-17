@@ -39,7 +39,7 @@ namespace RimExodusWaves
     /// 反门控 %TEMP%\rex-da-weather-blend-off 由 DaWeatherBlend 处理（不 swap → 本类不接管）。
     /// 热路径零分配：缓存查询/邻居查询复用数组与列表，每帧只更新 Material uniform + DrawMesh。
     /// </summary>
-    internal static class DaHazeWorld
+    internal static partial class DaHazeWorld
     {
         private const int RenderQueue = 3610;
         private const int ShaderRetryFrames = 30;
@@ -129,80 +129,126 @@ namespace RimExodusWaves
 
         // ================= 绑定 =================
 
+        // bug236：haze 与 precip 的接管各自独立；共享部分（bundle 开关/settings 对象/enabled/mapEffects/wind/MapClock）
+        // 只绑定一次，任一专有字段缺失仅让对应部分回退 DA 原生每图 own 路径。
+        private static bool sharedBound;
+        private static string sharedBindFailure;
+        private static bool disposePatchInstalled;
+
         internal static void Bind(Type atmosphereCompType, Harmony harmony)
         {
-            try
+            try { BindShared(atmosphereCompType); }
+            catch (Exception error)
             {
-                compType = atmosphereCompType;
-                if (compType == null)
-                {
-                    BindFailure = "comp type missing";
-                    return;
-                }
-                daShadersType = AccessTools.TypeByName("DynamicAtmosphere.DA_Shaders");
-                if (daShadersType != null)
-                {
-                    mapHazeShaderField = daShadersType.GetField("MapHaze", BindingFlags.Public | BindingFlags.Static);
-                    mapBundleLoadedField = daShadersType.GetField("MapBundleLoaded", BindingFlags.Public | BindingFlags.Static);
-                }
-                daModType = AccessTools.TypeByName("DynamicAtmosphere.DynamicAtmosphereMod");
-                if (daModType != null)
-                {
-                    settingsField = daModType.GetField("Settings", BindingFlags.Public | BindingFlags.Static);
-                    daSettingsType = settingsField?.FieldType;
-                }
-                if (daSettingsType != null)
-                {
-                    enabledField = Field(daSettingsType, "enabled");
-                    mapEffectsField = Field(daSettingsType, "mapEffects");
-                    mapHazeSettingField = Field(daSettingsType, "mapHaze");
-                    mapHazeStrengthField = Field(daSettingsType, "mapHazeStrength");
-                }
-                windField = compType.GetField("wind", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                mapClockMethod = AccessTools.Method(compType, "MapClock", Type.EmptyTypes);
-
-                if (mapHazeShaderField == null || mapHazeShaderField.FieldType != typeof(Shader)
-                    || mapBundleLoadedField == null || mapBundleLoadedField.FieldType != typeof(bool)
-                    || settingsField == null || daSettingsType == null
-                    || enabledField == null || enabledField.FieldType != typeof(bool)
-                    || mapEffectsField == null || mapEffectsField.FieldType != typeof(bool)
-                    || mapHazeSettingField == null || mapHazeSettingField.FieldType != typeof(bool)
-                    || mapHazeStrengthField == null || mapHazeStrengthField.FieldType != typeof(float)
-                    || windField == null || windField.FieldType != typeof(Vector2)
-                    || mapClockMethod == null || !mapClockMethod.IsStatic || mapClockMethod.ReturnType != typeof(float))
-                {
-                    BindFailure = "DA haze shader/wind/MapClock/settings signature mismatch";
-                    LogBindFailureOnce(BindFailure);
-                    return;
-                }
-
-                getMapHazeShader = CompileStaticFieldGetter<Shader>(mapHazeShaderField);
-                getMapBundleLoaded = CompileStaticFieldGetter<bool>(mapBundleLoadedField);
-                getSettings = CompileStaticFieldGetter<object>(settingsField);
-                getEnabled = CompileFieldGetter<bool>(daSettingsType, enabledField);
-                getMapEffects = CompileFieldGetter<bool>(daSettingsType, mapEffectsField);
-                getSettingMapHaze = CompileFieldGetter<bool>(daSettingsType, mapHazeSettingField);
-                getMapHazeStrength = CompileFieldGetter<float>(daSettingsType, mapHazeStrengthField);
-                getWind = CompileWindGetter();
-                callMapClock = CompileMapClock();
-                if (getMapHazeShader == null || getMapBundleLoaded == null || getSettings == null
-                    || getEnabled == null || getMapEffects == null || getSettingMapHaze == null
-                    || getMapHazeStrength == null || getWind == null || callMapClock == null)
-                {
-                    BindFailure = "compiled accessor creation failed";
-                    LogBindFailureOnce(BindFailure);
-                    return;
-                }
-                Bound = true;
-                BindFailure = null;
-                InstallDisposePatch(harmony);
+                sharedBound = false;
+                sharedBindFailure = error.Message;
+                BindFailure = sharedBindFailure;
+                LogBindFailureOnce(BindFailure);
             }
+            try { BindHazePart(); }
             catch (Exception error)
             {
                 Bound = false;
                 BindFailure = error.Message;
                 LogBindFailureOnce(BindFailure);
             }
+            try { BindPrecipPart(); }
+            catch (Exception error)
+            {
+                PrecipBound = false;
+                PrecipBindFailure = error.Message;
+                LogPrecipBindFailureOnce(PrecipBindFailure);
+            }
+            if (Bound || PrecipBound) InstallDisposePatch(harmony);
+        }
+
+        private static void BindShared(Type atmosphereCompType)
+        {
+            compType = atmosphereCompType;
+            sharedBound = false;
+            if (compType == null)
+            {
+                sharedBindFailure = "comp type missing";
+                BindFailure = sharedBindFailure;
+                LogBindFailureOnce(BindFailure);
+                return;
+            }
+            daShadersType = AccessTools.TypeByName("DynamicAtmosphere.DA_Shaders");
+            if (daShadersType != null)
+                mapBundleLoadedField = daShadersType.GetField("MapBundleLoaded", BindingFlags.Public | BindingFlags.Static);
+            daModType = AccessTools.TypeByName("DynamicAtmosphere.DynamicAtmosphereMod");
+            if (daModType != null)
+            {
+                settingsField = daModType.GetField("Settings", BindingFlags.Public | BindingFlags.Static);
+                daSettingsType = settingsField?.FieldType;
+            }
+            if (daSettingsType != null)
+            {
+                enabledField = Field(daSettingsType, "enabled");
+                mapEffectsField = Field(daSettingsType, "mapEffects");
+            }
+            windField = compType.GetField("wind", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            mapClockMethod = AccessTools.Method(compType, "MapClock", Type.EmptyTypes);
+            if (mapBundleLoadedField == null || mapBundleLoadedField.FieldType != typeof(bool)
+                || settingsField == null || daSettingsType == null
+                || enabledField == null || enabledField.FieldType != typeof(bool)
+                || mapEffectsField == null || mapEffectsField.FieldType != typeof(bool)
+                || windField == null || windField.FieldType != typeof(Vector2)
+                || mapClockMethod == null || !mapClockMethod.IsStatic || mapClockMethod.ReturnType != typeof(float))
+            {
+                sharedBindFailure = "DA shared bindings (bundle/settings/wind/MapClock) signature mismatch";
+                BindFailure = sharedBindFailure;
+                LogBindFailureOnce(BindFailure);
+                return;
+            }
+            getMapBundleLoaded = CompileStaticFieldGetter<bool>(mapBundleLoadedField);
+            getSettings = CompileStaticFieldGetter<object>(settingsField);
+            getEnabled = CompileFieldGetter<bool>(daSettingsType, enabledField);
+            getMapEffects = CompileFieldGetter<bool>(daSettingsType, mapEffectsField);
+            getWind = CompileWindGetter();
+            callMapClock = CompileMapClock();
+            if (getMapBundleLoaded == null || getSettings == null || getEnabled == null
+                || getMapEffects == null || getWind == null || callMapClock == null)
+            {
+                sharedBindFailure = "DA shared compiled accessor creation failed";
+                BindFailure = sharedBindFailure;
+                LogBindFailureOnce(BindFailure);
+                return;
+            }
+            sharedBound = true;
+            sharedBindFailure = null;
+        }
+
+        private static void BindHazePart()
+        {
+            Bound = false;
+            if (!sharedBound)
+            {
+                BindFailure = sharedBindFailure ?? "shared binding failed";
+                return;
+            }
+            mapHazeShaderField = daShadersType?.GetField("MapHaze", BindingFlags.Public | BindingFlags.Static);
+            mapHazeSettingField = daSettingsType != null ? Field(daSettingsType, "mapHaze") : null;
+            mapHazeStrengthField = daSettingsType != null ? Field(daSettingsType, "mapHazeStrength") : null;
+            if (mapHazeShaderField == null || mapHazeShaderField.FieldType != typeof(Shader)
+                || mapHazeSettingField == null || mapHazeSettingField.FieldType != typeof(bool)
+                || mapHazeStrengthField == null || mapHazeStrengthField.FieldType != typeof(float))
+            {
+                BindFailure = "DA haze shader/settings signature mismatch";
+                LogBindFailureOnce(BindFailure);
+                return;
+            }
+            getMapHazeShader = CompileStaticFieldGetter<Shader>(mapHazeShaderField);
+            getSettingMapHaze = CompileFieldGetter<bool>(daSettingsType, mapHazeSettingField);
+            getMapHazeStrength = CompileFieldGetter<float>(daSettingsType, mapHazeStrengthField);
+            if (getMapHazeShader == null || getSettingMapHaze == null || getMapHazeStrength == null)
+            {
+                BindFailure = "DA haze compiled accessor creation failed";
+                LogBindFailureOnce(BindFailure);
+                return;
+            }
+            Bound = true;
+            BindFailure = null;
         }
 
         private static void LogBindFailureOnce(string reason)
@@ -267,7 +313,7 @@ namespace RimExodusWaves
 
         private static void InstallDisposePatch(Harmony harmony)
         {
-            if (harmony == null) return;
+            if (harmony == null || disposePatchInstalled) return;
             try
             {
                 var dispose = AccessTools.Method(typeof(Map), "Dispose", Type.EmptyTypes);
@@ -275,6 +321,7 @@ namespace RimExodusWaves
                 var postfix = AccessTools.Method(typeof(DaHazeWorld), nameof(OnMapDisposePostfix));
                 if (postfix == null) return;
                 harmony.Patch(dispose, postfix: new HarmonyMethod(postfix));
+                disposePatchInstalled = true;
             }
             catch
             {
@@ -285,6 +332,7 @@ namespace RimExodusWaves
         private static void OnMapDisposePostfix(Map __instance)
         {
             try { ReleaseMap(__instance); } catch { }
+            try { ReleasePrecipMap(__instance); } catch { }
         }
 
         // ================= 运行期门控/状态 =================
@@ -405,7 +453,8 @@ namespace RimExodusWaves
 
         internal static void ReleaseMap(Map map)
         {
-            if (map == null || caches.Count == 0) return;
+            if (map == null) return;
+            if (caches.Count == 0) { try { ReleasePrecipMap(map); } catch { } return; }
             // 按引用扫描（不依赖 Dispose 后 map.uniqueID 仍可读）；只用一次临时 key 列表。
             staleKeys.Clear();
             foreach (var pair in caches)
@@ -422,50 +471,57 @@ namespace RimExodusWaves
                 }
             }
             staleKeys.Clear();
+            try { ReleasePrecipMap(map); } catch { }
         }
 
         internal static void ReleaseAll()
         {
-            if (caches.Count == 0) return;
-            foreach (var pair in caches)
+            if (caches.Count > 0)
             {
-                ReleaseResources(pair.Value);
+                foreach (var pair in caches)
+                {
+                    ReleaseResources(pair.Value);
+                }
+                caches.Clear();
+                staleKeys.Clear();
             }
-            caches.Clear();
-            staleKeys.Clear();
+            try { ReleaseAllPrecip(); } catch { }
         }
 
         /// <summary>地图列表签名变化（图增删）时回收已失效图的缓存；其余缓存保留复用。</summary>
         internal static void OnMapListChanged()
         {
-            if (caches.Count == 0) return;
-            try
+            if (caches.Count > 0)
             {
-                staleKeys.Clear();
-                var maps = Find.Maps;
-                foreach (var pair in caches)
+                try
                 {
-                    var cache = pair.Value;
-                    var map = cache?.map;
-                    var keep = map != null && !map.Disposed;
-                    if (keep)
+                    staleKeys.Clear();
+                    var maps = Find.Maps;
+                    foreach (var pair in caches)
                     {
-                        try { keep = maps != null && maps.Contains(map); }
-                        catch { keep = false; }
+                        var cache = pair.Value;
+                        var map = cache?.map;
+                        var keep = map != null && !map.Disposed;
+                        if (keep)
+                        {
+                            try { keep = maps != null && maps.Contains(map); }
+                            catch { keep = false; }
+                        }
+                        if (!keep) staleKeys.Add(pair.Key);
                     }
-                    if (!keep) staleKeys.Add(pair.Key);
-                }
-                for (var i = 0; i < staleKeys.Count; i++)
-                {
-                    if (caches.TryGetValue(staleKeys[i], out var stale))
+                    for (var i = 0; i < staleKeys.Count; i++)
                     {
-                        ReleaseResources(stale);
-                        caches.Remove(staleKeys[i]);
+                        if (caches.TryGetValue(staleKeys[i], out var stale))
+                        {
+                            ReleaseResources(stale);
+                            caches.Remove(staleKeys[i]);
+                        }
                     }
+                    staleKeys.Clear();
                 }
-                staleKeys.Clear();
+                catch { try { staleKeys.Clear(); } catch { } }
             }
-            catch { try { staleKeys.Clear(); } catch { } }
+            try { PrunePrecipCaches(); } catch { }
         }
 
         // ================= 几何/材质缓存 =================

@@ -43,7 +43,10 @@ namespace RimExodusWaves
     /// 接管可用时（DA_Shaders.MapHaze + MapBundleLoaded + DA settings.mapHaze，软反射）把 blendState.haze 置 0
     /// 抑制原生整图 uniform haze，由 DaHazeWorld 在 EndDraw 同一 MapRenderScope 内按每图 own state 自绘，并在
     /// 本图 own haze 高于邻图的边界绘制 24 格渐变带；接管不可用时退回 blendState.haze = 每图 own haze
-    /// （DA 原路径按 own state 画，世界空间、不黑不消失）。cloud/dark/precip 的现有混合与 2s 缓动保持不变。
+    /// （DA 原路径按 own state 画，世界空间、不黑不消失）。cloud/dark 的现有混合与 2s 缓动保持不变。
+    /// bug236（世界空间 precip/ripple）：blendState.precip 永远不再写相机混合值——接管可用时写本图 own 层的
+    /// 零强度占位（保留 DA Draw 的 roofMask/MapCloudField 路径），由 DaHazeWorld.DrawPrecip 按每图 own precip
+    /// 层自绘（MapPrecip/MapRipples + 24 格渐变带）；接管不可用时写本图 own precip 真实强度，DA 原生按图 own 绘制。
     ///
     /// 覆盖范围：DA Atmosphere 的 cloud/dark/haze/precip；不覆盖 WR 自己的天气 overlay（Ueberlagerung_* /
     /// Panner / Freiflaeche 雪层等仍按图绘制，可能留下硬边）与 DA events（闪电/极光等仍按图）。见报告。
@@ -59,6 +62,16 @@ namespace RimExodusWaves
         private const int MaxPrecipKinds = 16;
         private static readonly Color HazeSuppressedTint = new Color(0f, 0f, 0f, 1f);
         private const string EndlessHorizonPackageId = "jongsh.endlesshorizon";
+
+        // bug236：DA precip 单层快照（own state 读取；零分配到调用方复用数组）。
+        internal struct PrecipLayerSnapshot
+        {
+            internal int kind;
+            internal float intensity;
+            internal Color color;
+            internal float size;
+            internal float speed;
+        }
         private const string EndlessHorizonCompatTypeName = "RimExodus.SeamlessEndlessHorizonCompat";
 
         internal static bool Installed { get; private set; }
@@ -111,6 +124,13 @@ namespace RimExodusWaves
         private static Action<object, int, float, Color, float, float> addBlendPrecip;
         private static Action<object, float> readPrecip;
         private static Func<Map, object> getComp;
+        // bug236：own precip list 只读编译访问器（kind/intensity/color/size/speed，最多 2 层）。
+        private static Func<object, int> precipCountGetter;
+        private static Func<object, int, int> precipKindAt;
+        private static Func<object, int, float> precipIntensityAt;
+        private static Func<object, int, Color> precipColorAt;
+        private static Func<object, int, float> precipSizeAt;
+        private static Func<object, int, float> precipSpeedAt;
 
         private static object blendState;
         private static AccessTools.FieldRef<CameraDriver, Vector3> cameraRootPos;
@@ -210,6 +230,10 @@ namespace RimExodusWaves
         [ThreadStatic] private static bool activeResolveSwapped;
         // bug235：本次 Draw swap 是否接管 haze（自绘世界空间 haze + 渐变带）。
         [ThreadStatic] private static bool activeHazeTakeover;
+        // bug236：本次 Draw swap 是否接管 precip（DA MapPrecip/MapRipples 每图 own + 渐变带）。
+        [ThreadStatic] private static bool activePrecipTakeover;
+        [ThreadStatic] private static readonly PrecipLayerSnapshot[] ownPrecipScratch =
+            new PrecipLayerSnapshot[2];
 
         internal static string StatusSummary()
         {
@@ -217,7 +241,8 @@ namespace RimExodusWaves
                 + " gate=" + (gateOff ? "off" : "on")
                 + " da=" + (DaTypeExists ? "yes" : "no")
                 + " fallback=" + (fallbackFocus ? "1" : "0")
-                + " haze=" + DaHazeWorld.StatusSummary();
+                + " haze=" + DaHazeWorld.StatusSummary()
+                + " precip=" + DaHazeWorld.PrecipStatusSummary();
         }
 
         // ================= 安装/绑定 =================
@@ -390,13 +415,21 @@ namespace RimExodusWaves
                 addBlendPrecip = CompileAddPrecip();
                 readPrecip = CompileReadPrecip();
                 getComp = CompileGetComp();
+                precipCountGetter = CompilePrecipCount();
+                precipKindAt = CompilePrecipKindAt();
+                precipIntensityAt = CompilePrecipFloatAt(precipIntensityField);
+                precipColorAt = CompilePrecipColorAt();
+                precipSizeAt = CompilePrecipFloatAt(precipSizeField);
+                precipSpeedAt = CompilePrecipFloatAt(precipSpeedField);
 
                 blendState = Activator.CreateInstance(stateType);
                 if (blendState == null || stateGetter == null || stateSetter == null || eventsGetter == null
                     || eventsSetter == null || getCloud == null || setCloud == null || getDark == null
                     || setDark == null || getHaze == null || setHaze == null || getHazeTint == null
                     || setHazeTint == null || clearBlendPrecip == null || addBlendPrecip == null
-                    || readPrecip == null || getComp == null)
+                    || readPrecip == null || getComp == null || precipCountGetter == null
+                    || precipKindAt == null || precipIntensityAt == null || precipColorAt == null
+                    || precipSizeAt == null || precipSpeedAt == null)
                 {
                     BindFailure = "compiled accessor creation failed";
                     return false;
@@ -578,6 +611,70 @@ namespace RimExodusWaves
             return (Action<object, float>)dm.CreateDelegate(typeof(Action<object, float>));
         }
 
+        private static Func<object, int> CompilePrecipCount()
+        {
+            var dm = NewDynamic("PrecipCount", typeof(int), new[] { typeof(object) });
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, stateType);
+            il.Emit(OpCodes.Ldfld, precipField);
+            il.Emit(OpCodes.Callvirt, precipCountMethod);
+            il.Emit(OpCodes.Ret);
+            return (Func<object, int>)dm.CreateDelegate(typeof(Func<object, int>));
+        }
+
+        private static Func<object, int, int> CompilePrecipKindAt()
+        {
+            var dm = NewDynamic("PrecipKindAt", typeof(int), new[] { typeof(object), typeof(int) });
+            var il = dm.GetILGenerator();
+            var layer = il.DeclareLocal(precipElemType);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, stateType);
+            il.Emit(OpCodes.Ldfld, precipField);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Callvirt, precipItemMethod);
+            il.Emit(OpCodes.Stloc, layer);
+            il.Emit(OpCodes.Ldloca_S, layer);
+            il.Emit(OpCodes.Ldfld, precipKindField);
+            il.Emit(OpCodes.Conv_I4);
+            il.Emit(OpCodes.Ret);
+            return (Func<object, int, int>)dm.CreateDelegate(typeof(Func<object, int, int>));
+        }
+
+        private static Func<object, int, float> CompilePrecipFloatAt(FieldInfo field)
+        {
+            var dm = NewDynamic("PrecipFloatAt_" + field.Name, typeof(float), new[] { typeof(object), typeof(int) });
+            var il = dm.GetILGenerator();
+            var layer = il.DeclareLocal(precipElemType);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, stateType);
+            il.Emit(OpCodes.Ldfld, precipField);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Callvirt, precipItemMethod);
+            il.Emit(OpCodes.Stloc, layer);
+            il.Emit(OpCodes.Ldloca_S, layer);
+            il.Emit(OpCodes.Ldfld, field);
+            il.Emit(OpCodes.Ret);
+            return (Func<object, int, float>)dm.CreateDelegate(typeof(Func<object, int, float>));
+        }
+
+        private static Func<object, int, Color> CompilePrecipColorAt()
+        {
+            var dm = NewDynamic("PrecipColorAt", typeof(Color), new[] { typeof(object), typeof(int) });
+            var il = dm.GetILGenerator();
+            var layer = il.DeclareLocal(precipElemType);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, stateType);
+            il.Emit(OpCodes.Ldfld, precipField);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Callvirt, precipItemMethod);
+            il.Emit(OpCodes.Stloc, layer);
+            il.Emit(OpCodes.Ldloca_S, layer);
+            il.Emit(OpCodes.Ldfld, precipColorField);
+            il.Emit(OpCodes.Ret);
+            return (Func<object, int, Color>)dm.CreateDelegate(typeof(Func<object, int, Color>));
+        }
+
         private static Func<Map, object> CompileGetComp()
         {
             var dm = NewDynamic("GetComp", typeof(object), new[] { typeof(Map) });
@@ -745,7 +842,7 @@ namespace RimExodusWaves
             return ok;
         }
 
-        private static bool IsEligibleMap(Map map)
+        internal static bool IsEligibleMap(Map map)
         {
             try
             {
@@ -763,7 +860,7 @@ namespace RimExodusWaves
             catch { return false; }
         }
 
-        private static Map ResolveFrameHost(Map fallback)
+        internal static Map ResolveFrameHost(Map fallback)
         {
             Map host = null;
             try { host = MapRuntime.Current?.Rendering?.FrameHost; }
@@ -1266,6 +1363,7 @@ namespace RimExodusWaves
             neighbors.Clear();
             evalFrame = -1;
             activeHazeTakeover = false;
+            activePrecipTakeover = false;
             try { DaHazeWorld.ReleaseAll(); } catch { }
             for (var i = 0; i < MaxPrecipKinds; i++)
             {
@@ -1377,26 +1475,26 @@ namespace RimExodusWaves
             }
             catch { }
             clearBlendPrecip(blendState);
-            var k1 = -1;
-            var k2 = -1;
-            var v1 = 0f;
-            var v2 = 0f;
-            for (var i = 0; i < MaxPrecipKinds; i++)
+            // bug236：precip 永远不再写全局混合值。
+            // 接管可用：写本图 own 层的零强度占位（kind/color/size/speed 保留，intensity=0）让 DA Draw
+            // 仍走 precip.Count>0 分支（EnsureRoofMask / DA_MapCloudField.Prepare 照常），原生零强度
+            // precip/ripple 不出可见粒子，实际降水由 DaHazeWorld.DrawPrecip 按每图 own + 渐变带自绘。
+            // 接管不可用：写本图 own precip 真实强度，DA 原生按每图 own state 画（不串图，无渐变）。
+            try
             {
-                var v = easedPI[i];
-                if (v <= 0.005f) continue;
-                if (v > v1)
+                var ownLayers = ownPrecipScratch;
+                var layerCount = CopyPrecipLayers(originalState, ownLayers, ownLayers.Length);
+                for (var i = 0; i < layerCount; i++)
                 {
-                    k2 = k1; v2 = v1;
-                    k1 = i; v1 = v;
-                }
-                else if (v > v2)
-                {
-                    k2 = i; v2 = v;
+                    var layer = ownLayers[i];
+                    var intensity = layer.intensity;
+                    if (float.IsNaN(intensity) || float.IsInfinity(intensity) || intensity < 0f) intensity = 0f;
+                    else if (intensity > 1f) intensity = 1f;
+                    if (activePrecipTakeover) intensity = 0f;
+                    addBlendPrecip(blendState, layer.kind, intensity, layer.color, layer.size, layer.speed);
                 }
             }
-            if (k1 >= 0) addBlendPrecip(blendState, k1, Mathf.Clamp01(easedPI[k1]), easedPC[k1], easedPSz[k1], easedPSp[k1]);
-            if (k2 >= 0) addBlendPrecip(blendState, k2, Mathf.Clamp01(easedPI[k2]), easedPC[k2], easedPSz[k2], easedPSp[k2]);
+            catch { }
         }
 
         internal static void TryBeginDraw(object instance, out object originalState)
@@ -1429,6 +1527,8 @@ namespace RimExodusWaves
             if (orig == null) return;
             // bug235：haze 接管判定（shader/反射字段/DA 设置均可用才抑制原生 haze 并自绘）。
             activeHazeTakeover = DaHazeWorld.CanTakeOver();
+            // bug236：precip/ripple 接管判定（与 haze 独立，任一失败只回退对应部分）。
+            activePrecipTakeover = DaHazeWorld.CanTakeOverPrecip();
             ApplyBlendToState(orig);
             stateSetter(comp, blendState);
             activeComp = comp;
@@ -1450,6 +1550,7 @@ namespace RimExodusWaves
             var orig = activeOriginalState;
             var map = activeMap;
             var takeover = activeHazeTakeover;
+            var precipTakeover = activePrecipTakeover;
             var restored = false;
             try
             {
@@ -1471,6 +1572,7 @@ namespace RimExodusWaves
             activeSwap = false;
             activeResolveSwapped = false;
             activeHazeTakeover = false;
+            activePrecipTakeover = false;
             #if RIMEXODUS_DEV_PROBES
             DaWeatherBlendProbe.OnRestore(comp, map, restored);
             #endif
@@ -1494,6 +1596,20 @@ namespace RimExodusWaves
                     DaHazeWorld.OnRuntimeError(error.Message);
                 }
             }
+            // bug236：DA precip/ripple 自绘（独立于 haze；失败只禁用 precip 接管）。
+            if (precipTakeover)
+            {
+                try
+                {
+                    if (comp != null && orig != null && map != null && !map.Disposed)
+                        DaHazeWorld.DrawPrecip(map, comp, orig);
+                }
+                catch (Exception error)
+                {
+                    LogErrorOnce("precip world draw dispatch failed: " + error.Message);
+                    DaHazeWorld.OnPrecipRuntimeError(error.Message);
+                }
+            }
         }
 
         // bug235：DaHazeWorld 读取其他图 DA own haze 用的只读访问器（编译 delegate，无反射 Invoke/分配）。
@@ -1513,6 +1629,76 @@ namespace RimExodusWaves
                 return state == null ? 0f : getHaze(state);
             }
             catch { return 0f; }
+        }
+
+        // bug236：DA precip/ripple 自绘用的只读编译访问器（零反射 Invoke/零分配）。
+        internal static object StateOfComp(object comp)
+        {
+            if (comp == null || stateGetter == null) return null;
+            try { return stateGetter(comp); }
+            catch { return null; }
+        }
+
+        internal static float CloudCoverOfState(object state)
+        {
+            if (state == null || getCloud == null) return 0f;
+            try
+            {
+                var v = getCloud(state);
+                if (float.IsNaN(v) || float.IsInfinity(v)) return 0f;
+                return v < 0f ? 0f : (v > 1f ? 1f : v);
+            }
+            catch { return 0f; }
+        }
+
+        internal static int CopyPrecipLayers(object state, PrecipLayerSnapshot[] dst, int max)
+        {
+            if (state == null || dst == null || max <= 0 || precipCountGetter == null) return 0;
+            try
+            {
+                var n = precipCountGetter(state);
+                if (n <= 0) return 0;
+                if (n > max) n = max;
+                if (n > dst.Length) n = dst.Length;
+                var written = 0;
+                for (var i = 0; i < n; i++)
+                {
+                    var layer = new PrecipLayerSnapshot
+                    {
+                        kind = precipKindAt(state, i),
+                        intensity = precipIntensityAt(state, i),
+                        color = precipColorAt(state, i),
+                        size = precipSizeAt(state, i),
+                        speed = precipSpeedAt(state, i)
+                    };
+                    dst[written++] = layer;
+                }
+                return written;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>邻居 own state 中同 kind 层的 intensity（只读 DA 实际会画的前 2 层；无则 0）。</summary>
+        internal static float PrecipIntensityOfKind(object state, int kind)
+        {
+            if (state == null || precipCountGetter == null) return 0f;
+            try
+            {
+                var n = precipCountGetter(state);
+                if (n > 2) n = 2;
+                for (var i = 0; i < n; i++)
+                {
+                    if (precipKindAt(state, i) != kind) continue;
+                    var v = precipIntensityAt(state, i);
+                    if (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) return 0f;
+                    return v > 1f ? 1f : v;
+                }
+            }
+            catch { }
+            return 0f;
         }
 
         internal static void OnResolvePrefix(object instance)

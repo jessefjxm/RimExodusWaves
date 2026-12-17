@@ -157,7 +157,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | 地图边界浪 alpha 归零（`trimWaveAtMapEdge`） | 开 | 修地图方框边界细白线（native 下仍生效）；2026-12-16 起 native+`voidAsSea` 下保留「接缝带海水 void」浪顶点；task-33 起方框边 `onEdge` 顶点先映射到 in-bounds 格，仅当该格是合格接缝带海 void 才豁免（真实海/陆/未覆盖/非 void 方框边仍裁）；legacy/native off/`voidAsSea` 关仍全裁；`trimWaveAtMapEdge=false` 仍整体旁路 |
 | void 水裁切（`trimVoidWater`） | 开 | 旧裁剪逻辑：**native+Borderless 下自动让位**；legacy 保留且已改为按 quad 只裁整格 void 水面（修 bug213 误伤真实边界水面） |
 | DA 云影全局化（`daGlobalCloud`） | 开 | 外部模组兼容：DA 云影改用世界统一云场/世界风/单 RT；仅 native、DA 已装且 DA 相关设置开启时生效 |
-| DA 天气呈现共享（A2-DA，固定开、无 UI） | 开 | 外部模组兼容（bug232+bug235）：native + Borderless 开 + DA 已装时，DA `MapComponent_Atmosphere.Draw` 临时使用按相机 24 格权重混合的 `cloudCover/cloudDarkness/precip`（2s 缓动）；**`haze/hazeTint` 不参与相机混合**，逐图 own state 世界空间自绘（雾图有雾、无雾图无雾，雾图朝低雾邻图边界 24 格 smoothstep 渐变带；`DaHazeWorld` 复用 `DA_Shaders.MapHaze` 材质、每图 16 级条带网格）；不改 DA 模拟/存档/材质；反门控 `%TEMP%\rex-da-weather-blend-off`（off 或 shader/设置不可用回 DA 原生每图 own haze）；不共享 DA events/WR 自有 overlay |
+| DA 天气呈现共享（A2-DA，固定开、无 UI） | 开 | 外部模组兼容（bug232+bug235+bug236）：native + Borderless 开 + DA 已装时，DA `MapComponent_Atmosphere.Draw` 临时使用按相机 24 格权重混合的 `cloudCover/cloudDarkness`（2s 缓动）；**`haze/hazeTint` 与 `precip`/ripple 不参与相机混合**，逐图 own state 世界空间自绘（雾图有雾、无雾图无雾；rain/snow 每图 own + 朝异天气邻图边界 24 格 smoothstep 渐变带；`DaHazeWorld` 复用 `DA_Shaders.MapHaze/MapPrecip/MapRipples` 材质、每图 16 级条带网格）；WR Mote 天气 overlay 经 `WeatherOverlayFade` 解析式边线 fade 乘 alpha；不改 DA 模拟/存档/材质；反门控 `%TEMP%\rex-da-weather-blend-off`（off 或 shader/设置不可用回 DA 原生每图 own）；不共享 DA events |
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
 | FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：所有可见图 FogOfWar 世界空间 palette 混合（target+直接邻图、24 格 smoothstep；focus-independent）；无覆盖回退本图、不黑；保留 alpha；初始/Changed/覆盖签名/设置开启时直接重着色，换焦不重着色 clean 图；仅 native + 自动雾色模式生效 |
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
@@ -330,10 +330,9 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
     被 native/WR 逐帧绘制，但相机在 24 格外 → 以 `weight=0` 进入参与集；贡献 0 到 target，仍共享呈现，task-49）。相机/多边形不可用
     或全 0 时退回 **focus 共享**（host 权重 1，其余可见邻居权重 0 并仍在参与集；探针 `fallback=1`）。**只对参与集 swap**；
     非参与图即使被 DA Draw 也跳过（探针 `K`）。
-  - 混合字段：`cloudCover`、`cloudDarkness`、`haze`（权重平均）、`hazeTint`（按 `haze*weight` 加权，无雾时按权重平均）、
-    `precip`（按 `PrecipKind` 聚合强度/颜色/size/speed，取最高 2 种写入 blend 的 precip 列表；DA Draw 的 precip 材质上限 2）。
-    `events`（DA 闪电/极光等事件）**不共享**，blend 仍指向当前图原 events 列表；`haze/cloud` 之外 DA 的私有 Resolve 累加字段
-    不使用。
+  - 混合字段（bug236 起）：实际写入 blend 的只有 `cloudCover`、`cloudDarkness`；`haze/hazeTint` 与 `precip` 已改为每图
+    own state + 世界空间渐变带（见下方 bug235/bug236 小节），`target/eased` 里的 `haze`/`precip` 仅保留作探针诊断。
+    `events`（DA 闪电/极光等事件）**不共享**，blend 仍指向当前图原 events 列表；DA 私有 Resolve 累加字段不使用。
   - 缓动：tint/glow 之外全部字段同一套 `k=1-exp(-dt/2.0)`（dt clamp 0.25，SnapEpsilon=0.01）；首帧/读档/地图列表变化/
     门控恢复 snap；切焦只改目标、按 2s 缓动；暂停时 WR `WetterZeichnen` 仍逐帧调 DA Draw，缓动照常推进。
   - 门控：仅 `SeamlessNativeRendering` 开 + Borderless 总开关开（软反射 `BorderlessSettings.MasterEnabled`）+
@@ -346,7 +345,7 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
     不碰 DA 材质/云场 RT。
 - **bug235 世界空间 haze（2026-12-17，提交见 `src/RimExodusWaves` 历史）**：此前 haze 也写入相机权重 blend，导致
   「焦点在雾图时只有自己地图有雾 + 六边形硬边；焦点在无雾图时看邻图雾图没雾」。现 `DaWeatherBlend` 的 blend 只保留
-  cloud/dark/precip；接管可用时把 `blendState.haze=0/tint=(0,0,0,1)` 抑制 DA 原生整图 uniform haze，并在 DA Draw
+  cloud/dark（bug236 起 precip 也移出 blend）；接管可用时把 `blendState.haze=0/tint=(0,0,0,1)` 抑制 DA 原生整图 uniform haze，并在 DA Draw
   Postfix（同一 `MapRenderScope`）由 `DaHazeWorld` 按每图 own `haze/hazeTint` 自绘：软反射 `DA_Shaders.MapHaze`、
   `MapBundleLoaded`、`DA_Settings.mapHaze/mapHazeStrength`、`wind`、`MapClock()`；无 fade 边复用 `MeshPool.wholeMapPlane`
   （与原生同 mesh/uniform/坐标相位）；有 fade 边用 `DaHazeGeometry` 生成 24 格 smoothstep 渐变带（`N=16` 级、
@@ -356,9 +355,35 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
   DA settings enabled/mapEffects/mapHaze 关）自动退回 `blendState.haze=own haze`（DA 原生每图 own state）；运行期异常
   禁用接管并清理缓存。门控 off/legacy/native off/EH/Borderless off 零行为。探针：`F/P/D/R/X` 保持，`D` 行 after haze=0
   表示已抑制原生 haze；启动摘要追加 `haze=world|unbound|noShader|noBundle|disabled`。
-- 覆盖边界/残留：仅 DA Atmosphere 的 cloud/dark/haze/precip；**不覆盖 WR 自有天气 overlay**（`Ueberlagerung_SchneeDicht`
-  等 `SchichtUeberlagerung`/`Freiflaeche` 雪层仍按图绘制，可能仍有硬边）；DA events（闪电/极光等）仍按图；DA 缺失/关闭
-  时零行为。是否彻底修好图1 需实机 A/B（DA 硬边应显著软化，WR 雪 overlay 若主导需另议）。
+- **bug236 世界空间 precip/ripple + WR 天气 overlay alpha 渐变（2026-12-17）**：
+  - DA `MapPrecip`/`MapRipples`（`Source/DaHazeWorldPrecip.cs` 扩展 `DaHazeWorld`）：`blendState.precip` 永远不再写全局混合值。
+    接管可用（`DA_Shaders.MapPrecip/MapRipples`、`MapBundleLoaded`、DA settings enabled/mapEffects/mapPrecipitation、comp 的
+    `EnsureRoofMask()`+`roofMask`、`DA_Settings.mapPrecipDensity/mapPrecipVisibility/mapRipples`）时写本图 own 层的
+    **零强度占位**（kind/color/size/speed 保留、intensity=0，最多 2 层；保留 DA Draw 的 roofMask/`DA_MapCloudField.Prepare` 分支），
+    并在 DA Draw Postfix（同 `MapRenderScope`）由 `DaHazeWorld.DrawPrecip` 按每图 own precip 层自绘：同 kind 邻居 intensity
+    < 本图−0.01 的边为 fade 边（Band=24、N=16、`B=min`，rain↔snow 各自淡到 0、同 kind 同强度邻图不淡出）；无 fade 边复用
+    `MeshPool.wholeMapPlane`；有 fade 边复用 `DaHazeGeometry` 几何（按 mask 缓存 mesh，材质按层/级缓存）；uniform/queue（3620+i；
+    ripple 3000）/高度（`AltitudeFor(31)+0.02+i*0.002`；ripple `AltitudeFor(8)+0.01`）照 DA 原生；`_Cover/_CloudMask` 用
+    own `cloudCover`。接管不可用/异常 → `blendState.precip=own precip`（真实强度），DA 原生按每图 own 画（不串图无渐变）；
+    运行期异常只禁用 precip 部分并清理缓存。
+  - WR/vanilla Mote 类天气 overlay（`Source/WeatherOverlayFade.cs` + `DaWeatherFadeField.cs` + `1.7/Defs/ShaderDefs/WavesWeatherFade.xml`
+    + `1.7/Shaders/WavesWeatherFade.{vert,frag}.glsl`）：3 个 ShaderDef `WavesFadeMote/WavesFadeMoteTree/WavesFadeMoteGround`
+    复制对应 pipeline（Mote / WR_MoteTree / WR_MoteGround，含 stencil 32）、顶点增加 world XZ；fragment 只保留与 Mote 相同的
+    单一 `_MainTex` sampler（binding=1），MaterialUniforms 追加 6 条边 `vec4 _WavesEdge0..5`（单位外法线 nx,nz,c）与
+    `_WavesMaskParams`（x=边数,y=band=24），解析式 `f=min(c-n·worldXZ)`、`w=smoothstep(clamp01(f/24))` 乘 alpha
+    （第一版第二 sampler + mask `Texture2D` 在 Waylith 触发 GPU 设备丢失 `WriteInvalidEXT`，已放弃）。`WetterMod.WetterZeichnen`
+    prefix/postfix/finalizer 包住 WR 天气绘制；Waylith `MeshDrawSubmission.Enqueue` Priority.First prefix 按
+    `MapRenderPlan.CurrentNativeView.Source` 找到 field entry 后，把源材质（shader key `Mote`/`WR_MoteTree`/`WR_MoteGround`）
+    换成按 sourceMat 缓存、同步了颜色/纹理/ST/Color2 + 该图 display 边线参数的 fade 材质副本（保留
+    Mesh/Matrix/Pass/Instancing/Layer/Storage），随后 REF `SubmissionPatch` 正常 clip/freeze（Freeze 把材质属性冻结进
+    command，同帧多图共享 sourceMat 安全）。每图 overlay 签名 = `curWeather.defName`（其 `Worker.overlays` 有非
+    `DA_NullOverlay` 的 overlay）否则空；邻图同签名不淡出，异签名/无 overlay 的边向内 24 格 smoothstep 淡到 0
+    （无 fade 边图原样不替换）；邻图边线按 `SeamlessViewProjection.TryProject` 的 local→display offset 做
+    `c_display=c_local+n·offset`。签名/邻图/尺寸/offset 变化才重建 field；换 Game/`Map.Dispose` 清理；master 门控
+    `rex-da-weather-blend-off`/shader 缺失/异常 fail-open 原样不替换。
+- 覆盖边界/残留：DA Atmosphere 的 cloud/dark 仍相机权重混合（保留）；haze/precip/ripple 世界空间化；WR 天气 Mote overlay
+  经 `WetterZeichnen` 路径时渐变；DA events（闪电/极光等）仍按图；WR 缺失/非 native/非 Mote overlay 不参与 fade；
+  shader 缺失或 DA 字段不匹配时对应部分零行为或回退 own。
 - dev 探针（仅 `-p:DevProbes=true`）：门控 `%TEMP%\rex-da-weather-blend-probe` → `%TEMP%\rex-da-weather-blend-probe.txt`；
   `F`（gateOff/daMissing/bound/active/host/participants/target/eased/swaps/restores/mismatches/resolves/resolveLeaves/snaps/fallback）、
   `P`（参与图 DA state/weight/neighbor/visible/drawn）、`D`（Draw 前原 state / swap 后 blend state/neighbor/visible/weight）、

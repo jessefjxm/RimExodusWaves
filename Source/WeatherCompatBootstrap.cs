@@ -138,6 +138,7 @@ namespace RimExodusWaves
             if (!SmoothTerrainSeamCompat.Installed) SmoothTerrainSeamCompat.Install(harmony);
             if (!QwNativeFix.Installed) QwNativeFix.Install(harmony);
             if (!QwFrostGlobal.Installed) QwFrostGlobal.Install(harmony);
+            if (!WeatherOverlayFade.Installed) WeatherOverlayFade.Install(harmony);
 #if RIMEXODUS_DEV_PROBES
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
             if (!DaWeatherBlendProbe.Installed) DaWeatherBlendProbe.Install(harmony);
@@ -146,7 +147,7 @@ namespace RimExodusWaves
 #endif
             var allReady = DaCloudCompat.Installed && DaWeatherBlend.Installed && WrNativeFix.Installed
                 && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed && QwNativeFix.Installed
-                && QwFrostGlobal.Installed;
+                && QwFrostGlobal.Installed && WeatherOverlayFade.Installed;
             if (!loggedSummary || (allReady && !loggedReadySummary))
             {
                 loggedSummary = true;
@@ -166,7 +167,8 @@ namespace RimExodusWaves
                         + " qwNativeHostOnly=" + settings?.qwNativeHostOnly
                         + " qw=" + QwNativeFix.StatusSummary()
                         + " qwFrostGlobal=" + settings?.qwFrostGlobal
-                        + " qwFrost=" + QwFrostGlobal.StatusSummary());
+                        + " qwFrost=" + QwFrostGlobal.StatusSummary()
+                        + " weatherFade=" + WeatherOverlayFade.StatusSummary());
                 }
                 catch (Exception error)
                 {

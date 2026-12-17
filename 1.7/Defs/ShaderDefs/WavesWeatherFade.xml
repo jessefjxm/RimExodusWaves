@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <!-- bug236: world-space alpha fade variants of Core Mote / WR weather overlay shaders.
+       Same pipeline state as Mote (3000), WR_MoteTree (3000 + stencil 32) and
+       WR_MoteGround (3002 + depthTest + stencil 32). -->
+
+  <ShaderDef>
+    <defName>WavesFadeMote</defName>
+    <shaderProgram>
+      <vertexShaderFileName>WavesWeatherFade.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>WavesWeatherFade.frag.glsl</fragmentShaderFileName>
+      <transparent>true</transparent>
+      <depthWrite>false</depthWrite>
+      <renderQueue>3000</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <ShaderDef>
+    <defName>WavesFadeMoteTree</defName>
+    <shaderProgram>
+      <vertexShaderFileName>WavesWeatherFade.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>WavesWeatherFade.frag.glsl</fragmentShaderFileName>
+      <transparent>true</transparent>
+      <depthWrite>false</depthWrite>
+      <stencilEnabled>true</stencilEnabled>
+      <stencilCompare>Equal</stencilCompare>
+      <stencilPassOp>Keep</stencilPassOp>
+      <stencilRef>0</stencilRef>
+      <stencilReadMask>32</stencilReadMask>
+      <stencilWriteMask>0</stencilWriteMask>
+      <renderQueue>3000</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+  <ShaderDef>
+    <defName>WavesFadeMoteGround</defName>
+    <shaderProgram>
+      <vertexShaderFileName>WavesWeatherFade.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>WavesWeatherFade.frag.glsl</fragmentShaderFileName>
+      <transparent>true</transparent>
+      <depthTest>true</depthTest>
+      <depthWrite>false</depthWrite>
+      <stencilEnabled>true</stencilEnabled>
+      <stencilCompare>Equal</stencilCompare>
+      <stencilPassOp>Keep</stencilPassOp>
+      <stencilRef>0</stencilRef>
+      <stencilReadMask>32</stencilReadMask>
+      <stencilWriteMask>0</stencilWriteMask>
+      <renderQueue>3002</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+</Defs>

@@ -142,6 +142,7 @@ namespace RimExodusWaves
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
             if (!DaWeatherBlendProbe.Installed) DaWeatherBlendProbe.Install(harmony);
             if (!WrMultiMapProbe.Installed) WrMultiMapProbe.Install(harmony);
+            if (!Bug235DevHarness.Installed) Bug235DevHarness.Install(harmony);
 #endif
             var allReady = DaCloudCompat.Installed && DaWeatherBlend.Installed && WrNativeFix.Installed
                 && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed && QwNativeFix.Installed

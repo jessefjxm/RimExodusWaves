@@ -39,6 +39,12 @@ namespace RimExodusWaves
     ///   不修改 DaCloudCompat / DaCloudGlobal 的云影/风门控与语义；`daGlobalCloud`/`rex-da-global-cloud-off`
     ///   保持原行为（A2-DA 独立于它们，仅共享 DA 展示 state）。
     ///
+    /// bug235（世界空间 haze）：haze/hazeTint 不再参与上述相机权重混合（target/eased 的 haze 仅保留作探针诊断）。
+    /// 接管可用时（DA_Shaders.MapHaze + MapBundleLoaded + DA settings.mapHaze，软反射）把 blendState.haze 置 0
+    /// 抑制原生整图 uniform haze，由 DaHazeWorld 在 EndDraw 同一 MapRenderScope 内按每图 own state 自绘，并在
+    /// 本图 own haze 高于邻图的边界绘制 24 格渐变带；接管不可用时退回 blendState.haze = 每图 own haze
+    /// （DA 原路径按 own state 画，世界空间、不黑不消失）。cloud/dark/precip 的现有混合与 2s 缓动保持不变。
+    ///
     /// 覆盖范围：DA Atmosphere 的 cloud/dark/haze/precip；不覆盖 WR 自己的天气 overlay（Ueberlagerung_* /
     /// Panner / Freiflaeche 雪层等仍按图绘制，可能留下硬边）与 DA events（闪电/极光等仍按图）。见报告。
     /// </summary>
@@ -51,6 +57,7 @@ namespace RimExodusWaves
         internal const float SnapEpsilon = 0.01f;
         internal const float MaxDeltaSeconds = 0.25f;
         private const int MaxPrecipKinds = 16;
+        private static readonly Color HazeSuppressedTint = new Color(0f, 0f, 0f, 1f);
         private const string EndlessHorizonPackageId = "jongsh.endlesshorizon";
         private const string EndlessHorizonCompatTypeName = "RimExodus.SeamlessEndlessHorizonCompat";
 
@@ -201,13 +208,16 @@ namespace RimExodusWaves
         [ThreadStatic] private static object activeOriginalState;
         [ThreadStatic] private static bool activeSwap;
         [ThreadStatic] private static bool activeResolveSwapped;
+        // bug235：本次 Draw swap 是否接管 haze（自绘世界空间 haze + 渐变带）。
+        [ThreadStatic] private static bool activeHazeTakeover;
 
         internal static string StatusSummary()
         {
             return "daWeatherBlend=" + (!Installed ? "deferred" : Bound ? "bound" : "unbound")
                 + " gate=" + (gateOff ? "off" : "on")
                 + " da=" + (DaTypeExists ? "yes" : "no")
-                + " fallback=" + (fallbackFocus ? "1" : "0");
+                + " fallback=" + (fallbackFocus ? "1" : "0")
+                + " haze=" + DaHazeWorld.StatusSummary();
         }
 
         // ================= 安装/绑定 =================
@@ -264,6 +274,8 @@ namespace RimExodusWaves
                     return;
                 }
                 Bound = true;
+                // bug235：haze 世界空间自绘（独立软绑定；失败只退回每图 own haze 的 DA 原生路径，不影响混合补丁）。
+                try { DaHazeWorld.Bind(compType, harmony); } catch { }
             }
             catch (Exception error)
             {
@@ -1253,6 +1265,8 @@ namespace RimExodusWaves
             mapListValid = false;
             neighbors.Clear();
             evalFrame = -1;
+            activeHazeTakeover = false;
+            try { DaHazeWorld.ReleaseAll(); } catch { }
             for (var i = 0; i < MaxPrecipKinds; i++)
             {
                 easedPI[i] = 0f;
@@ -1292,6 +1306,7 @@ namespace RimExodusWaves
                     mapListValid = true;
                     polygonCache.Clear();
                     hasState = false;
+                    try { DaHazeWorld.OnMapListChanged(); } catch { }
                 }
                 if (!ComputeWeights(host))
                 {
@@ -1325,8 +1340,36 @@ namespace RimExodusWaves
             if (blendState == null || originalState == null) return;
             setCloud(blendState, easedCloud);
             setDark(blendState, easedDark);
-            setHaze(blendState, easedHaze);
-            setHazeTint(blendState, easedHazeTint);
+            if (activeHazeTakeover)
+            {
+                // bug235：haze 不参与相机权重混合。把 blendState.haze 置 0 抑制 DA 原生 haze，
+                // 由 DaHazeWorld 在 EndDraw 同一 scope 内按本图 own state 自绘（带边界渐变）。
+                setHaze(blendState, 0f);
+                setHazeTint(blendState, HazeSuppressedTint);
+            }
+            else
+            {
+                // 回退：DA MapHaze shader/字段不可用或 DA 设置关闭时，让 DA 原路径按每图 own haze 画
+                // （世界空间、焦点无关，至少保证不黑不消失）。
+                var ownHaze = 0f;
+                var ownTint = Color.white;
+                try
+                {
+                    if (originalState != null)
+                    {
+                        ownHaze = getHaze(originalState);
+                        ownTint = getHazeTint(originalState);
+                    }
+                }
+                catch
+                {
+                    ownHaze = 0f;
+                    ownTint = Color.white;
+                }
+                if (float.IsNaN(ownHaze) || float.IsInfinity(ownHaze) || ownHaze < 0f) ownHaze = 0f;
+                setHaze(blendState, ownHaze);
+                setHazeTint(blendState, ownTint);
+            }
             try
             {
                 var ev = eventsGetter(originalState);
@@ -1384,6 +1427,8 @@ namespace RimExodusWaves
             try { orig = stateGetter(comp); }
             catch { orig = null; }
             if (orig == null) return;
+            // bug235：haze 接管判定（shader/反射字段/DA 设置均可用才抑制原生 haze 并自绘）。
+            activeHazeTakeover = DaHazeWorld.CanTakeOver();
             ApplyBlendToState(orig);
             stateSetter(comp, blendState);
             activeComp = comp;
@@ -1404,6 +1449,7 @@ namespace RimExodusWaves
             var comp = activeComp;
             var orig = activeOriginalState;
             var map = activeMap;
+            var takeover = activeHazeTakeover;
             var restored = false;
             try
             {
@@ -1424,9 +1470,49 @@ namespace RimExodusWaves
             activeOriginalState = null;
             activeSwap = false;
             activeResolveSwapped = false;
+            activeHazeTakeover = false;
             #if RIMEXODUS_DEV_PROBES
             DaWeatherBlendProbe.OnRestore(comp, map, restored);
             #endif
+            // bug235：仍在 DA Draw Postfix 的 MapRenderScope 内自绘本图世界空间 haze（own state）。
+            // DA Draw 已把 blendState.haze 置 0，原生 haze 不绘制；此处失败则下一帧 CanTakeOver=false
+            // 退回到每图 own haze 的 DA 原生路径。
+            if (takeover)
+            {
+                try
+                {
+                    if (comp != null && orig != null && map != null && !map.Disposed)
+                    {
+                        var ownHaze = getHaze != null ? getHaze(orig) : 0f;
+                        var ownTint = getHazeTint != null ? getHazeTint(orig) : Color.white;
+                        DaHazeWorld.Draw(map, comp, ownHaze, ownTint);
+                    }
+                }
+                catch (Exception error)
+                {
+                    LogErrorOnce("haze world draw dispatch failed: " + error.Message);
+                    DaHazeWorld.OnRuntimeError(error.Message);
+                }
+            }
+        }
+
+        // bug235：DaHazeWorld 读取其他图 DA own haze 用的只读访问器（编译 delegate，无反射 Invoke/分配）。
+        internal static object GetCompOf(Map map)
+        {
+            if (map == null || map.Disposed || getComp == null) return null;
+            try { return getComp(map); }
+            catch { return null; }
+        }
+
+        internal static float HazeOfComp(object comp)
+        {
+            if (comp == null || stateGetter == null || getHaze == null) return 0f;
+            try
+            {
+                var state = stateGetter(comp);
+                return state == null ? 0f : getHaze(state);
+            }
+            catch { return 0f; }
         }
 
         internal static void OnResolvePrefix(object instance)

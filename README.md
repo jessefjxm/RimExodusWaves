@@ -161,6 +161,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：邻图 FogOfWar 用聚焦图 palette 按世界坐标重着色（保留 alpha）；首次绑定/焦点切换/Changed/设置开启时直接重着色现有 fog 层 mesh（不标脏/不重建）；仅 native + 自动雾色模式生效 |
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
 | Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) / QWSky.Draw(Map, QWSettings) 只在 native 逐图 scope 里对真实 frame host 执行，邻图跳过（修 bug230 暂停白霜/云影单双层 toggle）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
+| Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、host 环境；rainbow/shafts/QWSky 仍 host-only）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
@@ -202,6 +203,35 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 > 关闭时零行为；不改 QW Tick/设置、不禁用 Frost。启动 summary 增 `qw=hostOnly|off|missing`。已知：其它 QW Draw
 > 入口（Puddles/Life/Extra/Classics/Floors/Stars/Icicles…）本轮未改，若后续仍共享静态状态污染再扩展；离线探针
 > `work/bug230/impl/probe/QwFixProbe` 验证两入口 patch 绑定、host-only 判定真值表、设置/门控与缺失 QW 路径。
+>
+> **2026-12-17 bug231（Quiet Wonders frost 跨图世界霜场，只做霜）**：`qwNativeHostOnly` 下邻图无 QW 霜；用户批准方案 1：
+> 新增 `QwFrostGlobal`（`Source/QwFrostGlobal.cs`，默认 `qwFrostGlobal=true` + `%TEMP%\rex-qw-frost-global-off` 门控）。
+> native + `qwNativeHostOnly` 开时，非 host 的 `QWLandscape.Draw` 不调用原 Draw，而是 `DrawFrostForMap(map)` 只画霜
+> （不画 rainbow/shafts/云/雾；`QWSky.Draw` 永远 host-only）；`qwNativeHostOnly` 关时完全不接管（按原语义原 Draw）。
+> **按图状态隔离**：Harmony Prefix/Finalizer 包住私有 `QWLandscape.DrawFrost(Map, CellRect, Env)`，按 Map 交换 36 个
+> frost 静态字段（`frostBlocks/BlockW/BlockMap/BlockGame`、`frostChunks/CandBuf`、`frostDraw/Vis/Stale/*Cursor`、`shadeDay/
+> meltedDay/frostOnDay`、`frostDay/DayMap`、`frostMelting/WasMelting/ShadeDir`、`frostSunCover/ShadeCover`、
+> `frostDefs/Ok`、`frostShown`、`frostColorStamp/ShadeStamp`、`frostMatAlpha`、`FrostShare`、`shadowDir/Len`、
+> `cacheMap/lightView/lightVersion`、`glassCells/Map/Frame`）；host 与邻图互不覆盖、host 的 `FrostShare`/
+> `cacheMap` 等不丢；`Map.Dispose`/`Current.Game` 清理 per-map 状态（QW 该版本无 `frostBlockH` 字段）。槽位用
+> `AccessTools.StaticFieldRefAccess<T>` 强类型 ref（含 static readonly、无装箱/每帧分配）；状态对象按 Map 缓存。
+> **世界坐标霜斑**：Transpiler 改私有 `QWLandscape.ScanFrostChunk`：雪条件 `SnowGrid.GetDepth` 换成
+> `QwFrostGlobal.GetFrostSnowDepth`，patch 表达式换成 `QwFrostGlobal.FrostPatch`（canonical 世界格 = local +
+> RE `SeamlessMapData.TileOrigin` 取整；世界种子 FNV phase + 世界格 hash；不再用 `map.uniqueID`/本地 x,z）；
+> 未启用（legacy/setting off/门控）时两 helper 精确复现原公式/原 snowGrid（离线探针逐值核对），其余候选条件不变。
+> **RE 全局雪**：不改 RE；软反射 `RimExodus.WorldSnowField` 的 `Active/byMap/maps/buildCount/MapRef.AuthMap/AuthIndex/
+> MapRef.Map` 只读镜像 authority（共享格按 AuthMap→AuthIndex 读 authority 图 snowGrid 深度；与 `ApplySection`/
+> `SeamSnowOwnerFill` 的可见雪一致）；非共享/未参与地图用本图 snowGrid；`WorldSnowField` 未绑定/未激活/异常时
+> 回退本图 snowGrid 并只记一次警告；不写 snowGrid/存档。
+> **聚焦图环境**：邻图霜的 Env 直接取 `QWEffects.Read(frame host)`（temp/hour/sun/snow 与 host 一致；`Shaded` 仍按
+> 各 map 屋顶/建筑/树）；shadowDir/Len 取 host 太阳（每帧缓存一次）；不调用原 `QWLandscape.Draw`，host 照常原 Draw。
+> 启动 summary 追加 `qwFrostGlobal=… qwFrost=global|hostOnly|off|missing`（missing=QW 缺失/未绑定；off=hostOnly 关闭；
+> hostOnly=全局霜关/门控关/绑定失败；global=生效）。离线探针 `work/bug231/impl/probe/QwFrostProbe` 覆盖：
+> 实际 QW 1.1.13 DLL 上 patch 绑定（含 ScanFrostChunk transpiler 真实 IL 栈校验通过、DrawFrost prefix+finalizer、
+> Map.Dispose/Current.Game cleanup）、设置/门控/summary/native 开关、Slot 强类型读写/static readonly/隔离、
+> FreshValue 35 槽+QWChunks 独立 delegate、世界 patch 同世界格跨图一致、inactive 公式逐值等同原 QW、snow
+> authority 缓存镜像、QW 缺失/legacy 零行为。未验证：实机画面/接缝/性能/暂停稳定/主机温度统一/存档（Lead task-42
+> 与 verify 待做）。
 >
 > 2026-12-15 清理：`画邻图云影`、`接缝自绘补浪`、`void 自绘补浪` 等死设置/界面项已随对应归档移除；
 > 旧 Config XML 里残留的同名节点会被 RimWorld 的 `Scribe_Values.Look` 按名读取时安全忽略。
@@ -441,6 +471,13 @@ overwrite their shared static frost/cloud state (bug230 paused white-patch toggl
 entry points and runs them only for the real frame host (`MapRuntime.Current.Rendering.FrameHost`, fallback
 `Current.Game.CurrentMap`), skipping non-host maps and host draws inside neighbour scopes; legacy/native-off/QW
 missing/option or `%TEMP%\rex-qw-native-fix-off` off are zero-behaviour. Other QW draw entry points are not patched yet.
+bug231 builds on this for frost only (`qwFrostGlobal`, default on, `%TEMP%\rex-qw-frost-global-off`): when the
+host-only option is on, non-host `QWLandscape.Draw` draws just frost through `QwFrostGlobal.DrawFrostForMap`
+(per-map isolated frost static state swapped around private `DrawFrost`, world-coordinate/world-seed frost patches
+via a `ScanFrostChunk` transpiler, snow exclusion mirrored read-only from RimExodus `WorldSnowField` authority with
+per-map snowGrid fallback, host `QWEffects` environment and sun shadow); rainbow/light shafts/clouds/fog and all
+`QWSky` draws stay host-only, `qwNativeHostOnly` off disables the takeover entirely, legacy/native-off/QW missing or
+QW frost off are zero-behaviour, and summary adds `qwFrost=global|hostOnly|off|missing`.
 `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
 no visible difference under native+Borderless; Borderless keeps its own experimental `Patch_HideHoleShadow`
 off by default. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap

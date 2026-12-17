@@ -129,6 +129,8 @@ namespace RimExodusWaves
                 "RimExodusWaves_SmoothTerrainSeamFixTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_QwNativeHostOnly".Translate(), ref Settings.qwNativeHostOnly,
                 "RimExodusWaves_QwNativeHostOnlyTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_QwFrostGlobal".Translate(), ref Settings.qwFrostGlobal,
+                "RimExodusWaves_QwFrostGlobalTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -207,6 +209,10 @@ namespace RimExodusWaves
         // 2026-12-17（bug230-QW）：Quiet Wonders native 多图 host-only（QWLandscape.Draw / QWSky.Draw 只让
         // frame host 执行，邻图跳过，避免静态 frost/云状态被邻图覆盖导致暂停白斑 toggle）。native off/legacy 零行为。
         public bool qwNativeHostOnly = true;
+        // 2026-12-17（bug231）：Quiet Wonders frost 跨图世界霜场（只做霜；QW 云雾仍 host-only）。
+        // native + qwNativeHostOnly 开时，邻图 QWLandscape.Draw 只画霜（按图状态隔离 + 世界坐标霜斑 + RE 全局雪 +
+        // host 环境）；关闭则完全回 2f653f7 的 host-only；qwNativeHostOnly 关时本项不接管。旧 Config 缺省 true。
+        public bool qwFrostGlobal = true;
 
         public bool debugLog = false;
 
@@ -232,6 +238,7 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref fogColorSeamFix, "fogColorSeamFix", true);
             Scribe_Values.Look(ref smoothTerrainSeamFix, "smoothTerrainSeamFix", true);
             Scribe_Values.Look(ref qwNativeHostOnly, "qwNativeHostOnly", true);
+            Scribe_Values.Look(ref qwFrostGlobal, "qwFrostGlobal", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             // 2026-12-15（bug213）：seamBandWaves / seamGapSea / seamGapWater / waveInVoid / voidRingWater /
             // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除；

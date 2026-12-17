@@ -18,6 +18,11 @@ namespace RimExodusWaves
     /// `cacheMap`/`shadowDir` 等是静态单图共享状态，邻图绘制与 host 交替覆盖 → 暂停 0°C 下 host 的
     /// frost 白斑每 ~3–6 帧单/双层 toggle；legacy（native off）只画真实当前图，稳定。
     ///
+    /// bug231 扩展（2026-12-17）：QWLandscape.Draw 的非 host 分支不再总是只 skip：当 `qwNativeHostOnly` 与
+    /// `qwFrostGlobal` 都开且 native 时，由 QwFrostGlobal.DrawFrostForMap(map) 只画该邻图霜（按图状态隔离 +
+    /// 世界坐标霜斑 + RE 全局雪 + host 环境），不调用原 QWLandscape.Draw；`qwFrostGlobal` 关/门控关则完全回原
+    /// host-only skip；QWSky.Draw 永远 host-only。`qwNativeHostOnly` 关时本类不 skip，QwFrostGlobal 也不接管。
+    ///
     /// 做法（只改 WavesCompat，不改 QW/RE/REF）：延迟绑定（WeatherCompatBootstrap.Install 之后的首次
     /// Game.UpdatePlay，等 QW 类型/静态构造可用）后用 Harmony 给 QW 两个 Draw 入口挂 Prefix：
     ///   - 仅在 native 渲染启用且 `MapRenderPlan.CurrentNativeView != null`（native 逐图 scope）时生效；
@@ -165,7 +170,9 @@ namespace RimExodusWaves
                     {
                         try
                         {
-                            harmony.Patch(draw, prefix: new HarmonyMethod(AccessTools.Method(typeof(QwNativeFix), nameof(HostOnlyPrefix)))
+                            // bug231：QWLandscape.Draw 改挂 LandscapePrefix —— 邻图 host-only skip 前，若 QwFrostGlobal
+                            // 接管则只画邻图霜（不调用原 Draw）；QWSky.Draw 仍用 HostOnlyPrefix 永远 host-only。
+                            harmony.Patch(draw, prefix: new HarmonyMethod(AccessTools.Method(typeof(QwNativeFix), nameof(LandscapePrefix)))
                             {
                                 priority = Priority.First
                             });
@@ -253,7 +260,109 @@ namespace RimExodusWaves
             return false;
         }
 
-        /// <summary>QWLandscape.Draw(Map) / QWSky.Draw(Map, QWSettings) 共用 Prefix；__args[0] 是 map。</summary>
+        /// <summary>
+        /// QWLandscape.Draw(Map) Prefix（bug231）：与 HostOnlyPrefix 相同的 native/host 判定；非 host 默认 skip，
+        /// 但若 QwFrostGlobal 生效（native + qwNativeHostOnly 开 + qwFrostGlobal 开 + 门控关）则只画该邻图霜后仍 skip 原 Draw
+        /// （rainbow/shafts/云/雾仍 host-only；host 原样执行）。
+        /// </summary>
+        internal static bool LandscapePrefix(Map __0)
+        {
+            try
+            {
+                if (!Bound || !Enabled)
+                {
+#if RIMEXODUS_DEV_PROBES
+                    try { QwFrostRuntimeProbe.Landscape(__0, "unknown", "off", null, null, false); } catch { }
+#endif
+                    return true;
+                }
+                var map = __0;
+                if (map == null) return true;
+                var nativeActive = NativeActive();
+                if (!nativeActive)
+                {
+#if RIMEXODUS_DEV_PROBES
+                    try { QwFrostRuntimeProbe.Landscape(map, "unknown", "legacy", null, null, false); } catch { }
+#endif
+                    return true;
+                }
+
+                MapRenderPlan plan = null;
+                try { plan = MapRenderPlan.CurrentNativeView; }
+                catch { plan = null; }
+                var inScope = plan != null;
+
+                Map host = null;
+                if (inScope)
+                {
+                    try { host = MapRuntime.Current?.Rendering?.FrameHost; }
+                    catch { host = null; }
+                    if (host == null)
+                    {
+                        try { host = Current.Game?.CurrentMap; }
+                        catch { host = null; }
+                    }
+                }
+
+                if (!ShouldSkipForHostOnly(map, plan?.Source, inScope, host, nativeActive))
+                {
+#if RIMEXODUS_DEV_PROBES
+                    try
+                    {
+                        QwFrostRuntimeProbe.Landscape(map,
+                            host == null ? "unknown" : (ReferenceEquals(map, host) ? "host" : "neighbor"),
+                            "pass", host, plan?.Source, inScope);
+                    }
+                    catch { }
+#endif
+                    return true;
+                }
+                // 仅“邻图在自己的 scope 中”才画邻图霜；host 在非 host scope 被跳过时不画（避免错位/裁剪）。
+                if (host != null && !ReferenceEquals(map, host) && ReferenceEquals(plan?.Source, map)
+                    && QwFrostGlobal.Active)
+                {
+#if RIMEXODUS_DEV_PROBES
+                    try { QwFrostRuntimeProbe.Landscape(map, "neighbor", "frost", host, plan?.Source, inScope); } catch { }
+#endif
+                    try { QwFrostGlobal.DrawFrostForMap(map); }
+                    catch (Exception error)
+                    {
+                        if (!loggedPrefixError)
+                        {
+                            loggedPrefixError = true;
+                            Log.Warning("[RimExodus.Compat] QW frost global neighbor draw failed (host-only fallback): " + error.Message);
+                        }
+                    }
+                }
+                else
+                {
+#if RIMEXODUS_DEV_PROBES
+                    try
+                    {
+                        QwFrostRuntimeProbe.Landscape(map,
+                            host == null ? "unknown" : (ReferenceEquals(map, host) ? "host" : "neighbor"),
+                            "skip", host, plan?.Source, inScope);
+                    }
+                    catch { }
+#endif
+                }
+                return false;
+            }
+            catch (Exception error)
+            {
+#if RIMEXODUS_DEV_PROBES
+                try { QwFrostRuntimeProbe.Landscape(__0, "unknown", "error", null, null, false); } catch { }
+#endif
+                if (!loggedPrefixError)
+                {
+                    loggedPrefixError = true;
+                    Log.Warning("[RimExodus.Compat] QW landscape prefix failed (fail-open): " + error.Message);
+                }
+                return true;
+            }
+        }
+
+        /// <summary>QWSky.Draw(Map, QWSettings) Prefix（及旧离线探针/兼容入口）；__args[0] 是 map。永远 host-only，不走霜场。</summary>
         internal static bool HostOnlyPrefix(object[] __args)
         {
             try

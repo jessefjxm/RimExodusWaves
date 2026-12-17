@@ -136,12 +136,14 @@ namespace RimExodusWaves
             if (!FogColorSeamCompat.Installed) FogColorSeamCompat.Install(harmony);
             if (!SmoothTerrainSeamCompat.Installed) SmoothTerrainSeamCompat.Install(harmony);
             if (!QwNativeFix.Installed) QwNativeFix.Install(harmony);
+            if (!QwFrostGlobal.Installed) QwFrostGlobal.Install(harmony);
 #if RIMEXODUS_DEV_PROBES
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
             if (!WrMultiMapProbe.Installed) WrMultiMapProbe.Install(harmony);
 #endif
             var allReady = DaCloudCompat.Installed && WrNativeFix.Installed
-                && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed && QwNativeFix.Installed;
+                && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed && QwNativeFix.Installed
+                && QwFrostGlobal.Installed;
             if (!loggedSummary || (allReady && !loggedReadySummary))
             {
                 loggedSummary = true;
@@ -158,7 +160,9 @@ namespace RimExodusWaves
                         + " smoothTerrainSeamFix=" + settings?.smoothTerrainSeamFix
                         + " " + SmoothTerrainSeamCompat.StatusSummary()
                         + " qwNativeHostOnly=" + settings?.qwNativeHostOnly
-                        + " qw=" + QwNativeFix.StatusSummary());
+                        + " qw=" + QwNativeFix.StatusSummary()
+                        + " qwFrostGlobal=" + settings?.qwFrostGlobal
+                        + " qwFrost=" + QwFrostGlobal.StatusSummary());
                 }
                 catch (Exception error)
                 {

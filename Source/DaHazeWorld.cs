@@ -870,7 +870,9 @@ namespace RimExodusWaves
                     }
                     else
                     {
-                        var nh = DaWeatherBlend.HazeOfComp(cache.edgeComp[e]);
+                        var edgeComp = cache.edgeComp[e];
+                        DaWeatherBlend.EnsureResolved(edgeComp, frame);
+                        var nh = DaWeatherBlend.HazeOfComp(edgeComp);
                         cache.neighborHaze[e] = DaHazeGeometry.SanitizeHaze(nh);
                     }
                 }

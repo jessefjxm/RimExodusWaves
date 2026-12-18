@@ -22,7 +22,7 @@ namespace RimExodusWaves
     /// 组成：
     ///   1. 分流：native + `qwNativeHostOnly` 开时，QwNativeFix 对非 host 的 QWLandscape.Draw 不再一律 skip；
     ///      `qwFrostGlobal` 开且门控未关 → 只调用本类 DrawFrostForMap(map)（不调用原 Draw）；否则维持 host-only skip。
-    ///      QWSky.Draw 仍永远 host-only；`qwNativeHostOnly` 关时本类完全不接管邻图（零行为）。
+    ///      QWSky.Draw 自 bug238 起在 native 下全图（含 host）禁用；`qwNativeHostOnly` 关时本类完全不接管邻图（零行为）。
     ///   2. 按图 frost 状态隔离：Harmony Prefix/Finalizer 包住私有 QWLandscape.DrawFrost(Map, CellRect, Env)，
     ///      进入前把 QWLandscape 的 frost 专用静态字段按 Map swap 进来、退出还原上一层（host/邻图互不覆盖）。
     ///      host 自己照常走原 QWLandscape.Draw（rainbow/frost/shafts），其 DrawFrost 也经同一 swap。

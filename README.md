@@ -161,8 +161,8 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | WR native 多图兼容（`wrNativeMultiMap`） | 开 | 外部模组兼容：WR B1/B2 每图状态（遮挡/阴影/冰盖/雪缓存/大树高度）；仅 native 且 WR 已装时生效 |
 | FogColorChanger 接缝雾色连续（`fogColorSeamFix`） | 开 | 外部模组兼容：所有可见图 FogOfWar 世界空间 palette 混合（target+直接邻图、24 格 smoothstep；focus-independent）；无覆盖回退本图、不黑；保留 alpha；初始/Changed/覆盖签名/设置开启时直接重着色，换焦不重着色 clean 图；仅 native + 自动雾色模式生效 |
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
-| Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) / QWSky.Draw(Map, QWSettings) 只在 native 逐图 scope 里对真实 frame host 执行，邻图跳过（修 bug230 暂停白霜/云影单双层 toggle）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
-| Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231+F1：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、**按图气候 env + 6h 线性渐退**；rainbow/shafts/QWSky 仍 host-only）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
+| Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) 只在 native 逐图 scope 里对真实 frame host 执行、邻图跳过；**QWSky.Draw(Map,QWSettings) 在 native scope 下全图（含 host）禁用**（bug238：QW fogBanks 默认开会造成焦点雾图多一层/边界；cloudShadows/fogBanks native 下不画，legacy 仍原样）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
+| Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231+F1：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、**按图气候 env + 6h 线性渐退**；rainbow/shafts 不画，QWSky 在 native 下全图禁用）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
@@ -201,14 +201,14 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 > 仅 native）：延迟绑定后给 `QWLandscape.Draw(Map)` 与 `QWSky.Draw(Map, QWSettings)` 挂 Harmony Prefix，native 逐图
 > scope 中用 `MapRuntime.Current.Rendering.FrameHost`（失败回退 `Current.Game.CurrentMap`）判定真实 host，非 host map
 > 返回 false 跳过，host 在非 host scope 也跳过；legacy/native off/无 plan/QW 缺失/设置或 `%TEMP%\rex-qw-native-fix-off`
-> 关闭时零行为；不改 QW Tick/设置、不禁用 Frost。启动 summary 增 `qw=hostOnly|off|missing`。已知：其它 QW Draw
+> 关闭时零行为；**bug238 起 `QWSky.Draw` 在 native scope 下对 host/邻图全部禁用**（不再 host-only，避免焦点雾图多画 QW fogBanks/cloudShadows 造成焦点相关雾层）；不改 QW Tick/设置、不禁用 Frost。启动 summary 增 `qw=hostOnly|off|missing`（`hostOnly` 标签沿用，含义为 QW native 兼容开启）。已知：其它 QW Draw
 > 入口（Puddles/Life/Extra/Classics/Floors/Stars/Icicles…）本轮未改，若后续仍共享静态状态污染再扩展；离线探针
 > `work/bug230/impl/probe/QwFixProbe` 验证两入口 patch 绑定、host-only 判定真值表、设置/门控与缺失 QW 路径。
 >
 > **2026-12-17 bug231（Quiet Wonders frost 跨图世界霜场，只做霜）**：`qwNativeHostOnly` 下邻图无 QW 霜；用户批准方案 1：
 > 新增 `QwFrostGlobal`（`Source/QwFrostGlobal.cs`，默认 `qwFrostGlobal=true` + `%TEMP%\rex-qw-frost-global-off` 门控）。
 > native + `qwNativeHostOnly` 开时，非 host 的 `QWLandscape.Draw` 不调用原 Draw，而是 `DrawFrostForMap(map)` 只画霜
-> （不画 rainbow/shafts/云/雾；`QWSky.Draw` 永远 host-only）；`qwNativeHostOnly` 关时完全不接管（按原语义原 Draw）。
+> （不画 rainbow/shafts/云/雾；bug238 起 `QWSky.Draw` 在 native 下全图禁用）；`qwNativeHostOnly` 关时完全不接管（按原语义原 Draw）。
 > **按图状态隔离**：Harmony Prefix/Finalizer 包住私有 `QWLandscape.DrawFrost(Map, CellRect, Env)`，按 Map 交换 36 个
 > frost 静态字段（`frostBlocks/BlockW/BlockMap/BlockGame`、`frostChunks/CandBuf`、`frostDraw/Vis/Stale/*Cursor`、`shadeDay/
 > meltedDay/frostOnDay`、`frostDay/DayMap`、`frostMelting/WasMelting/ShadeDir`、`frostSunCover/ShadeCover`、
@@ -387,6 +387,35 @@ StaticConstructorOnStartup 之后、首张图绘制之前）执行；重复调�
   `DaHazeWorldPrecip` DA precip/ripple 共用该常量，三处同步提升（fade mask 判定、`B=min`、smoothstep 公式与
   WR overlay 解析式 fade 均未改）。代价：每图 fade 条带 mesh/material 与 draw 由 16 级升到 96 级
   （haze 每图最多 98 draw；precip 每层最多 98 + ripple 98），几何仅在 mask/天气/图变化时重建，需实机观感/稳定/perf gate。
+- **bug238 焦点雾图更浓/三雾图边界（2026-12-18，最终结论）**：用户反馈有雾地图作焦点时自身雾更浓（focus 无雾图看有雾图正常）、
+  三张雾图各自当焦点都更浓、边界明显。排查先否定了“scope 外重复 DA Draw”假设（DevProbes 计数 `outsideHostDraws=0`；H 行显示 map26
+  当 host/neighbor 时 ownHaze/tint/day/strength/wind/mask/nh/96 级几何/材质 uniform/绘制次数/planT 平移全部一致）。决定性 A/B：
+  - 用 `rex-haze-world-off` 跳过我们的自定义 haze/precip 自绘（保留 DA swap 抑制原生 haze）后，焦点雾图区域的背景仍高 +13.3，而我们的
+    雾层贡献 host≈neighbor≈15 → **不是我们的 DA haze 渲染差**；
+  - 关闭 WR 后 +13.3 不变（非 WR）；**关闭 Quiet Wonders（`choco.quietwonders`）后 worldoff 的 focus 差消失（雾区 +0.0）**；
+  - 根因：QW `cloudShadows=False` 但 **`fogBanks` 默认 true**；QW `QWSky.Draw` 的雾堤（`FogWeight` 对 Fog 天气=1）被 `QwNativeFix`
+    的 host-only prefix 只让焦点图绘制、邻图不画 → 焦点雾图多一层 QW fogBanks（三雾图各自焦点各自多一层），是 bug233/234 的**真正主因**。
+  - 第二个独立真缺陷：邻图 DA own state 未 resolve（P 行 map22/24/25 等 cloud/dark/haze 全 0），`DaHazeWorld` 读到 `nh=0,0,0,0,0,0`
+    → 所有雾图 `mask=0x3F`，同雾邻图之间也 fade 到 0，接缝留淡沟。
+- **bug238 修复**：
+  1. **QW `QWSky.Draw` 在 native 多图下全图禁用（含 host）**：`QwNativeFix` 的 `QWSky.Draw(Map,QWSettings)` Prefix 在
+     native 逐图 scope 且 `Enabled`（`qwNativeHostOnly` 开 + 门控关）时对任意 map（含 host）返回 false → native 下完全不画 QW
+     `cloudShadows`/`fogBanks`，避免焦点相关雾/云与边界；legacy/native off/无 plan/QW 缺失/设置关/门控关保持原样（legacy 仍画 QW）。
+     `QWLandscape.Draw` 的 host-only 与 `QwFrostGlobal` 霜逻辑未改（本轮不动霜）；如需保留 cloudShadows 只能等未来世界空间化。
+  2. **邻图 DA state 预热**：`DaWeatherBlend.TryBind` 编译绑定 DA 私有 `MapComponent_Atmosphere.Resolve()` 为 delegate；新增
+     `DaWeatherBlend.EnsureResolved(comp, frame)`（每 comp 6 帧节流；小型引用 key Dictionary，`ResetState`/地图列表变化清理 + 超阈值 prune；
+     `activeSwap`/`activeComp` 保护；异常 fail-open）。`DaHazeWorld.Draw` 邻图边循环读 `HazeOfComp` 前、`DaHazeWorldPrecip.DrawPrecip`
+     邻图读 `StateOfComp/PrecipIntensityOfKind` 前调用 → 未绘制/休眠邻图也能 resolve 出 haze/cloud/precip 等 own state（`nh` 不再全 0，
+     同雾邻图不假淡出，fade mask 只对低雾邻图淡出）。不改变云/暗混合语义（Resolve 只更新 own state，activeSwap=false 时 OnResolve
+     Prefix/Postfix 早退）。
+  3. **移除失败假设与临时诊断**：删除 v1/v2 的重复 Draw skip、`lastScopedHost*`/`wrPerMapWeatherDraw`/`ShouldSkipOutsideScopeDuplicate`/
+     `outsideHostDraws`/`hostDupSkips`、`DaHazeWorldProbe.cs`（H/H2/H layout/`rex-haze-probe`/`rex-haze-world-*`）与 worldoff/plane
+     门控；`Patch_DaAtmosphere_Draw_DaWeatherBlend.Prefix` 恢复 void 原状；DevProbes 恢复原 F/D/R/P/X 等探针（可用于验证邻图 resolve 后 P 状态）。
+  - 用户可见影响：native 多图下 QW `fogBanks`/`cloudShadows` 不再绘制（此前 host-only 造成焦点雾图更浓）；DA 雾仍由 WavesCompat
+    世界空间渐变绘制、host/neighbor 两侧一致；legacy/native off 仍按原样绘制 QW。不改 DA/RE/REF/WR、不改 haze/precip 渐变与 bug237 96 级。
+  - 已知限制/待验证：native 下 QW cloudShadows/fogBanks 完全缺失（如需要应做世界空间化）；其它 QW Draw 入口（Puddles/Life/...）仍未改；
+    `EnsureResolved` 直接调 DA 私有 `Resolve()`（仅更新 own state，不触发混合 swap），需实机验证 P 行 map22/24/25 有非零状态、三雾图接缝无假
+    淡沟、focus29↔26 差异下降、稳定/性能；1.6 不构建。
 - 覆盖边界/残留：DA Atmosphere 的 cloud/dark 仍相机权重混合（保留）；haze/precip/ripple 世界空间化；WR 天气 Mote overlay
   经 `WetterZeichnen` 路径时渐变；DA events（闪电/极光等）仍按图；WR 缺失/非 native/非 Mote overlay 不参与 fade；
   shader 缺失或 DA 字段不匹配时对应部分零行为或回退 own。
@@ -561,17 +590,21 @@ Quiet Wonders compatibility (`qwNativeHostOnly`, default on, native only): under
 `MapRenderScope` rewrites `Find.CurrentMap` to each neighbour, so Quiet Wonders' single-map `QWLandscape.Draw(Map)`
 (frost/rainbows/shafts) and `QWSky.Draw(Map, QWSettings)` (cloud shadows/fog banks) used to run for every map and
 overwrite their shared static frost/cloud state (bug230 paused white-patch toggle). `QwNativeFix` prefixes both draw
-entry points and runs them only for the real frame host (`MapRuntime.Current.Rendering.FrameHost`, fallback
-`Current.Game.CurrentMap`), skipping non-host maps and host draws inside neighbour scopes; legacy/native-off/QW
+entry points: `QWLandscape.Draw` runs only for the real frame host (`MapRuntime.Current.Rendering.FrameHost`, fallback
+`Current.Game.CurrentMap`), skipping non-host maps and host draws inside neighbour scopes; `QWSky.Draw` (cloud shadows/fog banks) is skipped for every map including the host under native scope (bug238); legacy/native-off/QW
 missing/option or `%TEMP%\rex-qw-native-fix-off` off are zero-behaviour. Other QW draw entry points are not patched yet.
 bug231 builds on this for frost only (`qwFrostGlobal`, default on, `%TEMP%\rex-qw-frost-global-off`): when the
 host-only option is on, non-host `QWLandscape.Draw` draws just frost through `QwFrostGlobal.DrawFrostForMap`
 (per-map isolated frost static state swapped around private `DrawFrost`, world-coordinate/world-seed frost patches
 via a `ScanFrostChunk` transpiler, snow exclusion mirrored read-only from RimExodus `WorldSnowField` authority with
 per-map snowGrid fallback, per-map `QWEffects` climate and a 6-game-hour linear effective-temperature fade/formation
-(host only supplies the shared sun shadow direction); rainbow/light shafts/clouds/fog and all
-`QWSky` draws stay host-only, `qwNativeHostOnly` off disables the takeover entirely, legacy/native-off/QW missing or
+(host only supplies the shared sun shadow direction); rainbow/light shafts/clouds/fog are not drawn and
+`QWSky` draws are skipped under native, `qwNativeHostOnly` off disables the takeover entirely, legacy/native-off/QW missing or
 QW frost off are zero-behaviour, and summary adds `qwFrost=global|hostOnly|off|missing`.
+bug238 also pre-resolves unrendered neighbour DA `MapComponent_Atmosphere` own state through the compiled `Resolve()`
+delegate (6-frame per-component throttle, reference-key cache cleared on game/map-list change) before reading neighbour
+haze/precip, so same-weather neighbours no longer produce `nh=0` fade masks/seam ditches; DA haze/precip rendering itself
+was verified identical host vs neighbour.
 `VoidShadowHide` was retired and removed on 2026-12-15 after A/B testing showed
 no visible difference under native+Borderless; Borderless keeps its own experimental `Patch_HideHoleShadow`
 off by default. `VoidWaterQuadTrim` yields to Borderless/RE seam-gap

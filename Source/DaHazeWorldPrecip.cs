@@ -712,7 +712,9 @@ namespace RimExodusWaves
                     }
                     else
                     {
-                        cache.edgeState[e] = DaWeatherBlend.StateOfComp(cache.edgeComp[e]);
+                        var edgeComp = cache.edgeComp[e];
+                        DaWeatherBlend.EnsureResolved(edgeComp, frame);
+                        cache.edgeState[e] = DaWeatherBlend.StateOfComp(edgeComp);
                     }
                 }
 

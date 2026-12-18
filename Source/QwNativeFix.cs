@@ -21,15 +21,21 @@ namespace RimExodusWaves
     /// bug231 扩展（2026-12-17）：QWLandscape.Draw 的非 host 分支不再总是只 skip：当 `qwNativeHostOnly` 与
     /// `qwFrostGlobal` 都开且 native 时，由 QwFrostGlobal.DrawFrostForMap(map) 只画该邻图霜（按图状态隔离 +
     /// 世界坐标霜斑 + RE 全局雪 + host 环境），不调用原 QWLandscape.Draw；`qwFrostGlobal` 关/门控关则完全回原
-    /// host-only skip；QWSky.Draw 永远 host-only。`qwNativeHostOnly` 关时本类不 skip，QwFrostGlobal 也不接管。
+    /// host-only skip。`qwNativeHostOnly` 关时本类不 skip，QwFrostGlobal 也不接管。
+    ///
+    /// bug238 修订（2026-12-18）：QWSky.Draw（cloudShadows/fogBanks）改为 **native 逐图 scope 下全图禁用
+    /// （含 host）**：QW 是单图静态状态，host-only 会让焦点雾图多画一层 fogBanks、邻图不画（用户“焦点雾图更浓、
+    /// 三雾图各有边界”的主因；QW `fogBanks` 默认 true，即使 `cloudShadows=False` 仍出现）。native 下不再绘制
+    /// QW fogBanks/cloudShadows；legacy/native off/无 plan/设置关/门控关仍原样绘制。QWLandscape.Draw 的
+    /// host-only / QwFrostGlobal 霜逻辑保持不动（本轮不改霜）。
     ///
     /// 做法（只改 WavesCompat，不改 QW/RE/REF）：延迟绑定（WeatherCompatBootstrap.Install 之后的首次
     /// Game.UpdatePlay，等 QW 类型/静态构造可用）后用 Harmony 给 QW 两个 Draw 入口挂 Prefix：
     ///   - 仅在 native 渲染启用且 `MapRenderPlan.CurrentNativeView != null`（native 逐图 scope）时生效；
-    ///   - 取得真正的 frame host（REF `MapRuntime.Current?.Rendering?.FrameHost`，失败回退
-    ///     `Current.Game.CurrentMap`）；非 host map 直接返回 false 跳过 QW Draw；host 正常执行；
-    ///   - host 在非 host scope 里（plan.Source != host）也跳过，避免被邻图 plan 平移/裁剪；
-    ///   - legacy/native off、无 plan（非逐图 scope）、host 本身、QW 缺失、设置/门控关闭 → 零行为。
+    ///   - QWLandscape.Draw：取真实 frame host（REF `MapRuntime.Current?.Rendering?.FrameHost`，失败回退
+    ///     `Current.Game.CurrentMap`）；非 host map 跳过（可画邻图霜），host 正常执行；host 在非 host scope 也跳过；
+    ///   - QWSky.Draw：native scope 内对任意 map（含 host）返回 false 跳过；legacy/无 scope 原样；
+    ///   - legacy/native off、无 plan（非逐图 scope）、QW 缺失、设置/门控关闭 → 零行为。
     ///
     /// 不触碰 QW Tick、设置、Frost 状态；不永久禁用 frost（host 仍正常绘制白霜）。若其他 QW 入口
     /// （Puddles/Life/Extra/Classics/Floors/Stars/Icicles…）之后也出现共享静态状态污染，再按需扩展。
@@ -171,7 +177,7 @@ namespace RimExodusWaves
                         try
                         {
                             // bug231：QWLandscape.Draw 改挂 LandscapePrefix —— 邻图 host-only skip 前，若 QwFrostGlobal
-                            // 接管则只画邻图霜（不调用原 Draw）；QWSky.Draw 仍用 HostOnlyPrefix 永远 host-only。
+                            // 接管则只画邻图霜（不调用原 Draw）；QWSky.Draw 用 HostOnlyPrefix，bug238 起在 native scope 全图禁用。
                             harmony.Patch(draw, prefix: new HarmonyMethod(AccessTools.Method(typeof(QwNativeFix), nameof(LandscapePrefix)))
                             {
                                 priority = Priority.First
@@ -248,8 +254,9 @@ namespace RimExodusWaves
         }
 
         /// <summary>
-        /// 纯判定（离线探针）：仅 native + 逐图 scope 下、非 frame host 的 map 跳过；
+        /// 纯判定（离线探针/QWLandscape）：仅 native + 逐图 scope 下、非 frame host 的 map 跳过；
         /// host 在非 host scope 也跳过；legacy/off/无 plan/无法确定 host 时 fail-open 正常执行。
+        /// （bug238 起 QWSky.Draw 不再用此判定，而是 native scope 内全图禁用。）
         /// </summary>
         internal static bool ShouldSkipForHostOnly(Map map, Map planSource, bool inNativeScope, Map frameHost, bool nativeActive)
         {
@@ -362,7 +369,11 @@ namespace RimExodusWaves
             }
         }
 
-        /// <summary>QWSky.Draw(Map, QWSettings) Prefix（及旧离线探针/兼容入口）；__args[0] 是 map。永远 host-only，不走霜场。</summary>
+        /// <summary>
+        /// QWSky.Draw(Map, QWSettings) Prefix；__args[0] 是 map。bug238：native 逐图 scope 下对**所有 map
+        /// （含 host）返回 false**，即 native 下完全不画 QW cloudShadows/fogBanks（单图静态状态无法安全逐图复用；
+        /// host-only 会造成焦点雾图额外 fogBanks/边界）。legacy/native off/无 plan/QW 缺失/设置关/门控关 → true 原样。
+        /// </summary>
         internal static bool HostOnlyPrefix(object[] __args)
         {
             try
@@ -376,29 +387,18 @@ namespace RimExodusWaves
                 MapRenderPlan plan = null;
                 try { plan = MapRenderPlan.CurrentNativeView; }
                 catch { plan = null; }
-                var inScope = plan != null;
+                if (plan == null) return true;
 
-                Map host = null;
-                if (inScope)
-                {
-                    try { host = MapRuntime.Current?.Rendering?.FrameHost; }
-                    catch { host = null; }
-                    if (host == null)
-                    {
-                        try { host = Current.Game?.CurrentMap; }
-                        catch { host = null; }
-                    }
-                }
-
-                if (ShouldSkipForHostOnly(map, plan?.Source, inScope, host, nativeActive)) return false;
-                return true;
+                // native 逐图 scope：QW sky（cloudShadows/fogBanks）全图（含 host）禁用。
+                // legacy（native off / 无 scope）不进入这里，QW 仍按原样绘制。
+                return false;
             }
             catch (Exception error)
             {
                 if (!loggedPrefixError)
                 {
                     loggedPrefixError = true;
-                    Log.Warning("[RimExodus.Compat] QW native host-only prefix failed (fail-open): " + error.Message);
+                    Log.Warning("[RimExodus.Compat] QW native sky prefix failed (fail-open): " + error.Message);
                 }
                 return true;
             }

@@ -110,6 +110,7 @@ namespace RimExodusWaves
 
         private static Func<object, object> stateGetter;
         private static Action<object, object> stateSetter;
+        private static Action<object> callResolve;
         private static Func<object, object> eventsGetter;
         private static Action<object, object> eventsSetter;
         private static Func<object, float> getCloud;
@@ -161,6 +162,12 @@ namespace RimExodusWaves
         private static int frameHostUid = -1;
         private static float frameCamX;
         private static float frameCamZ;
+        // bug238：邻图 DA state 预热（每 comp 节流 6 帧；直接调用 DA MapComponent_Atmosphere.Resolve 的编译 delegate）。
+        // 不参与混合/相机逻辑；仅保证未绘制的邻图 own state 也被 Resolve 出 haze/cloud/precip，避免 nh=0 假淡出。
+        private const int ResolveWarmupIntervalFrames = 6;
+        private static readonly Dictionary<object, int> resolveWarmupFrames =
+            new Dictionary<object, int>(16, ReferenceEqualityComparer.Instance);
+        private static readonly List<object> resolveWarmupStale = new List<object>(16);
 
         private static float targetCloud, targetDark, targetHaze;
         private static Color targetHazeTint = Color.white;
@@ -421,6 +428,7 @@ namespace RimExodusWaves
                 precipColorAt = CompilePrecipColorAt();
                 precipSizeAt = CompilePrecipFloatAt(precipSizeField);
                 precipSpeedAt = CompilePrecipFloatAt(precipSpeedField);
+                callResolve = CompileCallResolve();
 
                 blendState = Activator.CreateInstance(stateType);
                 if (blendState == null || stateGetter == null || stateSetter == null || eventsGetter == null
@@ -429,7 +437,7 @@ namespace RimExodusWaves
                     || setHazeTint == null || clearBlendPrecip == null || addBlendPrecip == null
                     || readPrecip == null || getComp == null || precipCountGetter == null
                     || precipKindAt == null || precipIntensityAt == null || precipColorAt == null
-                    || precipSizeAt == null || precipSpeedAt == null)
+                    || precipSizeAt == null || precipSpeedAt == null || callResolve == null)
                 {
                     BindFailure = "compiled accessor creation failed";
                     return false;
@@ -609,6 +617,17 @@ namespace RimExodusWaves
             il.Emit(OpCodes.Blt, loop);
             il.Emit(OpCodes.Ret);
             return (Action<object, float>)dm.CreateDelegate(typeof(Action<object, float>));
+        }
+
+        private static Action<object> CompileCallResolve()
+        {
+            var dm = NewDynamic("CallResolve", typeof(void), new[] { typeof(object) });
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, compType);
+            il.Emit(OpCodes.Callvirt, resolveMethod);
+            il.Emit(OpCodes.Ret);
+            return (Action<object>)dm.CreateDelegate(typeof(Action<object>));
         }
 
         private static Func<object, int> CompilePrecipCount()
@@ -1361,6 +1380,8 @@ namespace RimExodusWaves
             polygonCache.Clear();
             mapListValid = false;
             neighbors.Clear();
+            resolveWarmupFrames.Clear();
+            resolveWarmupStale.Clear();
             evalFrame = -1;
             activeHazeTakeover = false;
             activePrecipTakeover = false;
@@ -1403,6 +1424,7 @@ namespace RimExodusWaves
                     mapListSignature = sig;
                     mapListValid = true;
                     polygonCache.Clear();
+                    resolveWarmupFrames.Clear();
                     hasState = false;
                     try { DaHazeWorld.OnMapListChanged(); } catch { }
                 }
@@ -1541,6 +1563,49 @@ namespace RimExodusWaves
             MarkFrameDrawn(map);
             #endif
             originalState = orig;
+        }
+
+        /// <summary>
+        /// bug238：邻图 DA state 预热。DA 只在被绘制/Resolve 时更新 own state，sleeping/未绘制邻图的
+        /// `MapComponent_Atmosphere.state` 停留在空/旧值 → DaHazeWorld 读到 nh=0 → 同雾邻图也生成 fade 边
+        /// （假淡沟）。这里通过 DA 私有 `Resolve()` 的编译 delegate 直接更新该 comp 的 own state（每 comp
+        /// 6 帧节流）；不进入 blend swap，不改变云/暗混合语义（Resolve 只重算 own state，不触碰我们的
+        /// activeSwap/blendState；OnResolve Prefix/Postfix 在 activeSwap=false 时早退）。异常 fail-open。
+        /// </summary>
+        internal static void EnsureResolved(object comp, int frame)
+        {
+            if (comp == null || callResolve == null) return;
+            try
+            {
+                if (activeSwap || activeResolveSwapped) return;
+                if (ReferenceEquals(comp, activeComp)) return;
+                var mc = comp as MapComponent;
+                if (mc == null || mc.map == null || mc.map.Disposed) return;
+                if (resolveWarmupFrames.TryGetValue(comp, out var last)
+                    && frame >= last && frame - last < ResolveWarmupIntervalFrames)
+                    return;
+                resolveWarmupFrames[comp] = frame;
+                try { callResolve(comp); }
+                catch { }
+                if (resolveWarmupFrames.Count > 32) PruneResolveWarmup();
+            }
+            catch { }
+        }
+
+        private static void PruneResolveWarmup()
+        {
+            try
+            {
+                resolveWarmupStale.Clear();
+                foreach (var pair in resolveWarmupFrames)
+                {
+                    var mc = pair.Key as MapComponent;
+                    if (mc == null || mc.map == null || mc.map.Disposed) resolveWarmupStale.Add(pair.Key);
+                }
+                for (var i = 0; i < resolveWarmupStale.Count; i++) resolveWarmupFrames.Remove(resolveWarmupStale[i]);
+                if (resolveWarmupFrames.Count > 128) resolveWarmupFrames.Clear();
+            }
+            catch { try { resolveWarmupStale.Clear(); } catch { } }
         }
 
         internal static void EndDraw()

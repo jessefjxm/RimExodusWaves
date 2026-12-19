@@ -1,5 +1,7 @@
 [b]RimExodus Visual Compat — 邻图视觉兼容[/b]
 
+[b]相关宣传片（RimExodus Borderless，YouTube）[/b]：https://www.youtube.com/watch?v=XeTB0w0v5QU
+
 RimExodus（Seamless World）的配套扩展包：RimExodus 把相邻地图拼成一个连续的世界，本包让海、河、雪、天气、雾和光效这些原本只画当前地图的视觉层也跨过接缝、连成一片。不改动任何上游 mod 的文件，只用公开接口 + Harmony 补丁。
 
 [img]https://images.steamusercontent.com/ugc/15189047513648895463/A5C70C8BC31E9C4BBEBC46EB56F0151880ECBBAA/[/img]

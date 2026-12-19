@@ -1,5 +1,7 @@
 [b]RimExodus Visual Compat — Neighbour Visual Compatibility[/b]
 
+[b]Related trailer (RimExodus Borderless, YouTube)[/b]: https://www.youtube.com/watch?v=XeTB0w0v5QU
+
 An add-on pack for RimExodus (Seamless World): joins per-map visual layers — waves, rivers, snow, weather, fog and light — across map seams. Upstream mods untouched; only public APIs + Harmony patches.
 
 [img]https://images.steamusercontent.com/ugc/15189047513648895463/A5C70C8BC31E9C4BBEBC46EB56F0151880ECBBAA/[/img]

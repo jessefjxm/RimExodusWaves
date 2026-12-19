@@ -35,6 +35,53 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 
 ---
 
+## 实机图库与相关宣传片
+
+相关宣传片（**RimExodus Borderless — 无边世界**，4 分 38 秒，1080p60；展示跨图镜头、接缝/天空/雪景与 4K 全景）：<https://www.youtube.com/watch?v=XeTB0w0v5QU>
+
+> 图片均来自工坊图库与 `workshop/screenshots/`；点击可看大图。
+
+<table>
+<tr>
+<td width="50%"><img src="workshop/screenshots/01-coastal-rain.jpg" width="480"><br><sub>海岸 · 雨</sub></td>
+<td width="50%"><img src="workshop/screenshots/02-coastal-hurricane.jpg" width="480"><br><sub>海岸 · 飓风</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/03-grassland-rain.jpg" width="480"><br><sub>草原 · 雨</sub></td>
+<td width="50%"><img src="workshop/screenshots/04-grassland-snow.jpg" width="480"><br><sub>草原 · 雪</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/05-desert-hurricane.jpg" width="480"><br><sub>沙漠 · 飓风</sub></td>
+<td width="50%"><img src="workshop/screenshots/06-forest-snow-raven-glow.jpg" width="480"><br><sub>雪林 · Raven 辉光</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/07-boreal-snowfall.jpg" width="480"><br><sub>针叶林 · 降雪</sub></td>
+<td width="50%"><img src="workshop/screenshots/08-panorama-colony.jpg" width="480"><br><sub>全景 · 殖民地</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/09-panorama-full.jpg" width="480"><br><sub>全景 · 完整</sub></td>
+<td width="50%"><img src="workshop/screenshots/10-aurora.jpg" width="480"><br><sub>极光</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/11-da-lightning.jpg" width="480"><br><sub>Dynamic Atmosphere · 闪电</sub></td>
+<td width="50%"><img src="workshop/screenshots/12-da-cloud-shadows.jpg" width="480"><br><sub>DA · 云影</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/13-lw-river.jpg" width="480"><br><sub>Living Waters · 河流</sub></td>
+<td width="50%"><img src="workshop/screenshots/14-lw-lake.jpg" width="480"><br><sub>Living Waters · 湖泊</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/15-weather-boundaries.jpg" width="480"><br><sub>天气渐变接缝</sub></td>
+<td width="50%"><img src="workshop/screenshots/16-fogcolor-ab.jpg" width="480"><br><sub>FogColorChanger A/B</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="workshop/screenshots/17-smoothterrain-ab.jpg" width="480"><br><sub>SmoothTerrain 接缝 A/B</sub></td>
+<td width="50%"><img src="workshop/screenshots/18-qw-frost-ab.jpg" width="480"><br><sub>Quiet Wonders 白霜 A/B</sub></td>
+</tr>
+</table>
+
+---
+
 ## 一分钟看懂
 
 | 现象 | 原因 | 本包 |

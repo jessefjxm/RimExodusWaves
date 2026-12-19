@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Defs>
 
-  <!-- bug241: RavenRace SacredLight screen effect with a host hexagon boundary fade.
+  <!-- bug241: RavenRace SacredLight screen effect with hexagon boundary fade for the focused
+       map and for loaded neighbour maps drawn in the same world view (WavesRavenMask.w = 0
+       keeps the original square guard for host passes, w = 1 disables it for neighbour passes
+       whose host-local world coordinates can be negative).
        Pipeline state mirrors Raven/SacredLight (shaders.json): blend off, cull off,
        depthTest/depthWrite false, queue Overlay (4000). Single _MainTex sampler only. -->
 

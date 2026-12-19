@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
-using RimWorldWaves;
 using Verse;
 
 namespace RimExodusWaves
@@ -15,7 +15,7 @@ namespace RimExodusWaves
     ///
     /// v1.6.0 用宿主/邻图的**地图矩形**当遮罩，实机大面积露原版水、接缝黑底——因为地图矩形里
     /// 并不是每格都有浪（宿主不一定画、邻图自己的浪也可能被裁掉）。这里改成读
-    /// <see cref="SectionLayer_Waves"/> 的子网格：某个 quad 的 4 个顶点颜色 alpha 里有任何一个 &gt; 3/255，
+    /// <c>SectionLayer_Waves</c> 的子网格：某个 quad 的 4 个顶点颜色 alpha 里有任何一个 &gt; 3/255，
     /// 这个格子才算“被浪面覆盖”。只有一格真的被更高优先级的浪面画过，才丢弃邻图在该格的 quad。
     /// </summary>
     internal static class WaveCoverage
@@ -27,20 +27,44 @@ namespace RimExodusWaves
         }
 
         private static readonly Dictionary<SectionLayer, Entry> Cache = new Dictionary<SectionLayer, Entry>();
-        private static readonly AccessTools.FieldRef<SectionLayer_Waves, List<LayerSubMesh>> GlowRef =
-            AccessTools.FieldRefAccess<SectionLayer_Waves, List<LayerSubMesh>>("glow");
+        // Waves 是可选依赖：类型/字段全部运行时按名字解析，不能有静态字段在类型加载期引用 Waves 类型。
+        private static readonly Type WavesLayerType = WavesCompatPresence.SectionLayerWavesType;
+        private static readonly FieldInfo GlowField = ResolveGlowField();
+
+        private static FieldInfo ResolveGlowField()
+        {
+            try
+            {
+                var type = WavesLayerType;
+                return type != null ? AccessTools.Field(type, "glow") : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static List<LayerSubMesh> GlowOf(SectionLayer layer)
+        {
+            var field = GlowField;
+            if (field == null || !WavesCompatPresence.IsWavesLayer(layer)) return null;
+            try { return field.GetValue(layer) as List<LayerSubMesh>; }
+            catch { return null; }
+        }
 
         /// <summary>section → 它自己的浪层。原来每格都 `section.GetLayer(...)` 线性扫一遍图层列表，
         /// 6 邻图 × 每段 289 格 × 每帧要扫几十万次；层对象在 section 生命周期内不变，缓存即可。</summary>
-        private static readonly ConditionalWeakTable<Section, StrongBox<SectionLayer_Waves>> LayerCache =
-            new ConditionalWeakTable<Section, StrongBox<SectionLayer_Waves>>();
+        private static readonly ConditionalWeakTable<Section, StrongBox<SectionLayer>> LayerCache =
+            new ConditionalWeakTable<Section, StrongBox<SectionLayer>>();
 
-        private static SectionLayer_Waves LayerOf(Section section)
+        private static SectionLayer LayerOf(Section section)
         {
             if (section == null) return null;
+            var wavesType = WavesLayerType;
+            if (wavesType == null) return null;
             if (LayerCache.TryGetValue(section, out var box)) return box.Value;
-            var layer = section.GetLayer(typeof(SectionLayer_Waves)) as SectionLayer_Waves;
-            if (layer != null) LayerCache.Add(section, new StrongBox<SectionLayer_Waves>(layer));
+            var layer = section.GetLayer(wavesType);
+            if (layer != null) LayerCache.Add(section, new StrongBox<SectionLayer>(layer));
             return layer;
         }
 
@@ -82,7 +106,7 @@ namespace RimExodusWaves
             unchecked
             {
                 var h = 17;
-                var glow = layer as SectionLayer_Waves != null ? GlowRef((SectionLayer_Waves)layer) : null;
+                var glow = GlowOf(layer);
                 var subs = layer.subMeshes;
                 if (subs == null) return h;
                 for (var i = 0; i < subs.Count; i++)
@@ -101,7 +125,7 @@ namespace RimExodusWaves
         private static bool[] Build(SectionLayer layer, Section section)
         {
             var cells = new bool[CellsPerSide * CellsPerSide];
-            var glow = layer as SectionLayer_Waves != null ? GlowRef((SectionLayer_Waves)layer) : null;
+            var glow = GlowOf(layer);
             var minX = section.CellRect.minX;
             var minZ = section.CellRect.minZ;
             var subs = layer.subMeshes;
@@ -180,7 +204,7 @@ namespace RimExodusWaves
         /// 6 邻图可见时单帧要调用几万次。这里改成按 section 批量填：每段只做 1–4 次 section/层查找，
         /// 剩下全是数组下标，把每段 289 格的覆盖计算从 ~0.3ms 压到微秒级。
         ///
-        /// mask 的布局与 <see cref="SectionLayer_Waves"/> 段的 CellRect 对齐：
+        /// mask 的布局与 <c>SectionLayer_Waves</c> 段的 CellRect 对齐：
         /// index = (worldX - worldMinX) + (worldZ - worldMinZ) * Section.Size。
         /// </summary>
         internal static void FillCoverage(Map map, IntVec3 offset, int worldMinX, int worldMinZ, bool[] mask)

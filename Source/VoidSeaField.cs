@@ -40,6 +40,7 @@ namespace RimExodusWaves
         internal static void Install(Harmony harmony)
         {
             if (installed) return;
+            if (!WavesCompatPresence.Present) return;
             try
             {
                 fieldType = AccessTools.TypeByName("RimWorldWaves.ShoreField");

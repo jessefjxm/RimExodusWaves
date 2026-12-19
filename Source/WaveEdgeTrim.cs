@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using RimExodus;
-using RimWorldWaves;
 using Verse;
 using UnityEngine;
 
@@ -44,9 +43,11 @@ namespace RimExodusWaves
 
         internal static void Install(Harmony harmony)
         {
+            var wavesType = WavesCompatPresence.SectionLayerWavesType;
+            if (wavesType == null) return;
             try
             {
-                var target = AccessTools.Method(typeof(SectionLayer_Waves), nameof(SectionLayer_Waves.Regenerate));
+                var target = AccessTools.Method(wavesType, "Regenerate");
                 if (target == null) { Log.Warning("[RimExodus.Compat] SectionLayer_Waves.Regenerate not found; edge trim off."); return; }
                 harmony.Patch(target, postfix: new HarmonyMethod(AccessTools.Method(typeof(WaveEdgeTrim), nameof(Postfix))));
                 Log.Warning("[RimExodus.Compat] wave edge trim bound.");
@@ -164,7 +165,7 @@ namespace RimExodusWaves
             return decision;
         }
 
-        private static void Postfix(SectionLayer_Waves __instance)
+        private static void Postfix(SectionLayer __instance)
         {
             if (broken) return;
             var settings = WavesCompatMod.Settings;

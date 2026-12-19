@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
 using RimExodus;
-using RimWorldWaves;
 using Verse;
 
 namespace RimExodusWaves
@@ -24,6 +26,10 @@ namespace RimExodusWaves
     /// 优先、与 link 差 >6 回退 link；见 NeighborViewOffset）；legacy（native off）仍用 NeighborInfo.offset /
     /// NeighborLink.offset。活邻居与休眠 link 邻居（host→neighbor 投影方向对休眠邻居也有效）在 native 下都走
     /// view offset；TryProject 失败回退原 link.offset；offset 按 (host, neighbor, link) 缓存，不在每格查询中投影。
+    ///
+    /// RimWorld: Waves 是可选依赖：本文件不编译期引用任何 RimWorldWaves 类型。Waves 存在时用反射绑定
+    /// WavesApi.Shore / ShoreLayout / ShoreCell，并在注册时用 DynamicMethod 生成签名匹配
+    /// <c>RimWorldWaves.ShoreBeyondMap</c> 的委托；Waves 缺失时这些入口全部不安装/直接返回 false。
     /// </summary>
     public static class ShoreBeyond
     {
@@ -57,9 +63,131 @@ namespace RimExodusWaves
         [ThreadStatic]
         private static List<SeamlessTileGraph.NeighborInfo> scratch;
 
-        public static bool Ask(Map map, int x, int z, out ShoreCell cell)
+        // ---- optional Waves reflection bindings (resolved only when Waves is installed) ----
+        private static readonly MethodInfo shoreMethod;
+        private static readonly PropertyInfo isValidProperty;
+        private static readonly MethodInfo distanceMethod;
+        private static readonly MethodInfo strengthMethod;
+        private static readonly MethodInfo reachMethod;
+        private static readonly MethodInfo coveredMethod;
+        private static readonly MethodInfo frozenMethod;
+        private static readonly MethodInfo blockedMethod;
+        private static readonly MethodInfo clearanceMethod;
+        private static readonly ConstructorInfo shoreCellCtor;
+        private static readonly ParameterInfo[] shoreCellParameters;
+        private static readonly bool reflectionReady;
+
+        static ShoreBeyond()
         {
-            cell = default;
+            try
+            {
+                if (!WavesCompatPresence.Present) return;
+                var apiType = WavesCompatPresence.WavesApiType;
+                if (apiType == null) return;
+
+                shoreMethod = AccessTools.Method(apiType, "Shore", new[] { typeof(Map) });
+                if (shoreMethod == null) return;
+                var layoutType = shoreMethod.ReturnType;
+
+                isValidProperty = AccessTools.Property(layoutType, "IsValid");
+                distanceMethod = AccessTools.Method(layoutType, "Distance", new[] { typeof(IntVec3) });
+                strengthMethod = AccessTools.Method(layoutType, "Strength", new[] { typeof(int), typeof(int) });
+                reachMethod = AccessTools.Method(layoutType, "Reach", new[] { typeof(int), typeof(int) });
+                coveredMethod = AccessTools.Method(layoutType, "Covered", new[] { typeof(int), typeof(int) });
+                frozenMethod = AccessTools.Method(layoutType, "Frozen", new[] { typeof(int), typeof(int) });
+                blockedMethod = AccessTools.Method(layoutType, "Blocked", new[] { typeof(int), typeof(int) });
+                clearanceMethod = AccessTools.Method(layoutType, "Clearance", new[] { typeof(int), typeof(int) });
+
+                var cellType = AccessTools.TypeByName("RimWorldWaves.ShoreCell");
+                if (cellType != null)
+                {
+                    var ctors = cellType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+                    for (var i = 0; i < ctors.Length; i++)
+                    {
+                        if (ctors[i].GetParameters().Length == 8) { shoreCellCtor = ctors[i]; break; }
+                    }
+                    if (shoreCellCtor == null && ctors.Length > 0) shoreCellCtor = ctors[0];
+                    if (shoreCellCtor != null) shoreCellParameters = shoreCellCtor.GetParameters();
+                }
+
+                reflectionReady = isValidProperty != null && distanceMethod != null && strengthMethod != null
+                    && reachMethod != null && coveredMethod != null && frozenMethod != null
+                    && blockedMethod != null && clearanceMethod != null
+                    && shoreCellCtor != null && shoreCellParameters != null;
+            }
+            catch (Exception error)
+            {
+                Log.WarningOnce("[RimExodus.Compat] shore-beyond reflection binding failed: " + error.Message, 0x5EA0BE06);
+            }
+        }
+
+        /// <summary>
+        /// 生成与 Waves <c>ShoreBeyondMap</c> 委托同签名的委托，内部调用 <see cref="AskBoxed"/>。
+        /// 用 DynamicMethod 避免编译期引用 ShoreCell/ShoreBeyondMap 类型；Waves 缺失时返回 null。
+        /// </summary>
+        internal static Delegate CreateProviderDelegate(Type delegateType)
+        {
+            try
+            {
+                if (delegateType == null || !WavesCompatPresence.Present) return null;
+                var invoke = delegateType.GetMethod("Invoke");
+                if (invoke == null) return null;
+                var parameters = invoke.GetParameters();
+                if (parameters.Length != 4 || invoke.ReturnType != typeof(bool)) return null;
+                if (parameters[0].ParameterType != typeof(Map)
+                    || parameters[1].ParameterType != typeof(int)
+                    || parameters[2].ParameterType != typeof(int)) return null;
+                if (!parameters[3].ParameterType.IsByRef) return null;
+                var cellType = parameters[3].ParameterType.GetElementType();
+                if (cellType == null) return null;
+
+                var ask = typeof(ShoreBeyond).GetMethod(nameof(AskBoxed), BindingFlags.NonPublic | BindingFlags.Static);
+                if (ask == null) return null;
+
+                var dynamicMethod = new DynamicMethod(
+                    "RimExodusWaves_ShoreBeyondProvider",
+                    typeof(bool),
+                    new[] { typeof(Map), typeof(int), typeof(int), parameters[3].ParameterType },
+                    typeof(ShoreBeyond).Module,
+                    true);
+                var il = dynamicMethod.GetILGenerator();
+                var boxed = il.DeclareLocal(typeof(object));
+                var result = il.DeclareLocal(typeof(bool));
+
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldloca_S, boxed);
+                il.Emit(OpCodes.Call, ask);
+                il.Emit(OpCodes.Stloc, result);
+
+                var skip = il.DefineLabel();
+                il.Emit(OpCodes.Ldloc, boxed);
+                il.Emit(OpCodes.Brfalse, skip);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Ldloc, boxed);
+                il.Emit(OpCodes.Unbox_Any, cellType);
+                il.Emit(OpCodes.Stobj, cellType);
+                il.MarkLabel(skip);
+                il.Emit(OpCodes.Ldloc, result);
+                il.Emit(OpCodes.Ret);
+
+                return dynamicMethod.CreateDelegate(delegateType);
+            }
+            catch (Exception error)
+            {
+                Log.WarningOnce("[RimExodus.Compat] shore-beyond provider delegate failed: " + error.Message, 0x5EA0BE07);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 返回 boxed <c>RimWorldWaves.ShoreCell</c>（成功后 cell 非 null）；Waves 缺失/类型不匹配时返回 false。
+        /// 逻辑与原 <c>Ask(Map,int,int,out ShoreCell)</c> 相同，只是把 Waves 类型换成了反射。
+        /// </summary>
+        private static bool AskBoxed(Map map, int x, int z, out object cell)
+        {
+            cell = null;
             if (map == null || map.Disposed) return false;
             // Waves 只会问图外的格；图内格由它自己的距离场回答。
             if (x >= 0 && z >= 0 && x < map.Size.x && z < map.Size.z) return false;
@@ -69,6 +197,7 @@ namespace RimExodusWaves
             depth++;
             try
             {
+                if (!reflectionReady) return false;
                 if (!TryMapCovering(map, x, z, out var neighbour, out var localX, out var localZ))
                     return AskNearestEdge(map, x, z, out cell);
 
@@ -77,22 +206,21 @@ namespace RimExodusWaves
                 if (IncrementalMapGenerator.IsGenerating(neighbour))
                     return AskNearestEdge(map, x, z, out cell);
 
-                var shore = WavesApi.Shore(neighbour);
-                if (!shore.IsValid) return false;
+                if (!TryShore(neighbour, out var shore)) return false;
 
                 var at = new IntVec3(localX, 0, localZ);
-                var distance = shore.Distance(at);
-                cell = new ShoreCell(
+                var distance = InvokeFloat(distanceMethod, shore, at);
+                cell = CreateShoreCell(
                     distance: distance,
-                    strength: shore.Strength(localX, localZ),
-                    reach: shore.Reach(localX, localZ),
+                    strength: InvokeFloat2(strengthMethod, shore, localX, localZ),
+                    reach: InvokeFloat2(reachMethod, shore, localX, localZ),
                     calmDistance: distance,
-                    covered: shore.Covered(localX, localZ),
-                    frozen: shore.Frozen(localX, localZ),
-                    blocked: shore.Blocked(localX, localZ),
-                    clearance: shore.Clearance(localX, localZ));
+                    covered: InvokeBool2(coveredMethod, shore, localX, localZ),
+                    frozen: InvokeBool2(frozenMethod, shore, localX, localZ),
+                    blocked: InvokeBool2(blockedMethod, shore, localX, localZ),
+                    clearance: InvokeFloat2(clearanceMethod, shore, localX, localZ));
                 CountAsk(map, true);
-                return true;
+                return cell != null;
             }
             catch (Exception error)
             {
@@ -107,6 +235,73 @@ namespace RimExodusWaves
             }
         }
 
+        private static bool TryShore(Map map, out object layout)
+        {
+            layout = null;
+            try
+            {
+                if (!reflectionReady || shoreMethod == null || isValidProperty == null) return false;
+                layout = shoreMethod.Invoke(null, new object[] { map });
+                if (layout == null) return false;
+                if (!(bool)isValidProperty.GetValue(layout, null))
+                {
+                    layout = null;
+                    return false;
+                }
+                return true;
+            }
+            catch
+            {
+                layout = null;
+                return false;
+            }
+        }
+
+        private static float InvokeFloat(MethodInfo method, object layout, IntVec3 cell)
+        {
+            return (float)method.Invoke(layout, new object[] { cell });
+        }
+
+        private static float InvokeFloat2(MethodInfo method, object layout, int x, int z)
+        {
+            return (float)method.Invoke(layout, new object[] { x, z });
+        }
+
+        private static bool InvokeBool2(MethodInfo method, object layout, int x, int z)
+        {
+            return (bool)method.Invoke(layout, new object[] { x, z });
+        }
+
+        private static object CreateShoreCell(float distance, float strength, float reach, float calmDistance,
+            bool covered, bool frozen, bool blocked, float clearance)
+        {
+            var ctor = shoreCellCtor;
+            var parameters = shoreCellParameters;
+            if (ctor == null || parameters == null) return null;
+            var args = new object[parameters.Length];
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                var parameter = parameters[i];
+                switch ((parameter.Name ?? "").ToLowerInvariant())
+                {
+                    case "distance": args[i] = distance; break;
+                    case "strength": args[i] = strength; break;
+                    case "reach": args[i] = reach; break;
+                    case "calmdistance": args[i] = calmDistance; break;
+                    case "covered": args[i] = covered; break;
+                    case "frozen": args[i] = frozen; break;
+                    case "blocked": args[i] = blocked; break;
+                    case "clearance": args[i] = clearance; break;
+                    default:
+                        args[i] = parameter.HasDefaultValue
+                            ? parameter.DefaultValue
+                            : (parameter.ParameterType.IsValueType ? Activator.CreateInstance(parameter.ParameterType) : null);
+                        break;
+                }
+            }
+            return ctor.Invoke(args);
+        }
+
         /// <summary>
         /// 最后兜底：**没有任何地图覆盖**这一格时，按最近的地图边缘格回答。
         ///
@@ -115,27 +310,27 @@ namespace RimExodusWaves
         /// 边缘格是水 → 报"更靠外的深水海面"，让浪面在图边自然延续；边缘格是陆地 → 维持原来的不回答。
         /// 只在"谁都没覆盖"时进入，正常接缝仍由 <see cref="TryMapCovering"/> 用邻图自己的距离场回答。
         /// </summary>
-        private static bool AskNearestEdge(Map map, int x, int z, out ShoreCell cell)
+        private static bool AskNearestEdge(Map map, int x, int z, out object cell)
         {
-            cell = default;
+            cell = null;
             if (!TryNearestEdgeCell(map, x, z, out var edgeX, out var edgeZ, out var steps)) return false;
 
-            var shore = WavesApi.Shore(map);
-            if (!shore.IsValid) return false;
+            if (!TryShore(map, out var shore)) return false;
 
             var terrain = map.terrainGrid.TerrainAt(new IntVec3(edgeX, 0, edgeZ));
             if (terrain == null || !terrain.IsWater) return false;
 
-            var distance = shore.Distance(new IntVec3(edgeX, 0, edgeZ)) + steps;
-            cell = new ShoreCell(
+            var distance = InvokeFloat(distanceMethod, shore, new IntVec3(edgeX, 0, edgeZ)) + steps;
+            cell = CreateShoreCell(
                 distance: distance,
-                strength: shore.Strength(edgeX, edgeZ),
+                strength: InvokeFloat2(strengthMethod, shore, edgeX, edgeZ),
                 reach: 1f,
                 calmDistance: distance,
                 covered: false,
                 frozen: false,
                 blocked: false,
                 clearance: 64f);
+            if (cell == null) return false;
             CountAsk(map, true);
             return true;
         }

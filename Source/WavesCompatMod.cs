@@ -1,6 +1,6 @@
 using System;
+using System.Reflection;
 using HarmonyLib;
-using RimWorldWaves;
 using Verse;
 
 namespace RimExodusWaves
@@ -59,19 +59,38 @@ namespace RimExodusWaves
             // 保留挂载：WaveEdgeTrim（方框边界白线）、RiverUvSeam（UV 世界坐标；legacy 桥里补重试）、
             //   NeighbourBandWaves（仅 legacy 桥内生效）、VoidSeaField（void 当海）、
             //   VoidWaterQuadTrim（外部垫底 owner 接管时让位）。
-            // 自动绑定（PatchAll）：WaveUvSeam、SnowMirrorPatch（外部雪 owner 接管时让位）、legacy 邻图桥。
+            // 自动绑定（PatchAll）：SnowMirrorPatch（外部雪 owner 接管时让位）、legacy 邻图桥。
+            // Waves 专属补丁（WaveUvSeam、WaveEdgeTrim、NeighbourBandWaves、VoidSeaField、DevLayerToggles）在确认 Waves 存在后手动安装。
+            // RimWorld: Waves 是可选软依赖：只有 Waves 类型真的存在时才安装 Waves 专属补丁/注册；
+            // 缺失时只记录一条清晰的日志，其它兼容（Living Waters / WR / DA / FogColorChanger /
+            // SmoothTerrain / QW / Raven / 原版雪）照常安装。
+            var wavesPresent = WavesCompatPresence.Present;
+            if (wavesPresent)
+            {
+                WaveUvSeam.Install(HarmonyInstance, WavesCompatPresence.SectionLayerWavesType);
+#if RIMEXODUS_DEV_PROBES
+                DevLayerToggles.Install(HarmonyInstance);
+#endif
+            }
+            else
+            {
+                Log.Warning("[RimExodus.Compat] RimWorld: Waves not installed; Waves-specific compatibility disabled.");
+            }
 #if RIMEXODUS_DEV_PROBES
             PerfProbe.Install(HarmonyInstance);
             DevCameraPin.Install(HarmonyInstance);
             PanSweep.Install(HarmonyInstance);
             SeamDiagnostics.Install(HarmonyInstance);
 #endif
-            WaveEdgeTrim.Install(HarmonyInstance);
+            if (wavesPresent) WaveEdgeTrim.Install(HarmonyInstance);
             RiverUvSeam.TryPatch(HarmonyInstance);
-            NeighbourBandWaves.Install(HarmonyInstance);
-            VoidSeaField.Install(HarmonyInstance);
+            if (wavesPresent)
+            {
+                NeighbourBandWaves.Install(HarmonyInstance);
+                VoidSeaField.Install(HarmonyInstance);
+            }
             VoidWaterQuadTrim.Install(HarmonyInstance);
-            RegisterShoreBeyond();
+            if (wavesPresent) RegisterShoreBeyond();
             // 2026-12-15/16 外部模组兼容（DA / WR / FogColorChanger / SmoothTerrain；默认开启，可关；见
             // DaCloudGlobal.cs / WrNativeFix.cs / FogColorSeamCompat.cs / SmoothTerrainSeamCompat.cs）。
             // task-12/19/23/26：构造期只挂轻量 bootstrap（Game.UpdatePlay Priority.First 首次回调时再解析/绑定
@@ -149,17 +168,45 @@ namespace RimExodusWaves
         internal static void RegisterShoreBeyond()
         {
             if (shoreRegistered) return;
+            if (!WavesCompatPresence.Present) return;
             try
             {
-                if (WavesApi.Version < 4)
+                var apiType = WavesCompatPresence.WavesApiType;
+                if (apiType == null)
                 {
-                    Log.Warning("[RimExodus.Compat] WavesApi v" + WavesApi.Version
+                    Log.Warning("[RimExodus.Compat] WavesApi not found; shore beyond the map is off.");
+                    return;
+                }
+
+                var version = ApiVersion(apiType);
+                if (version < 4)
+                {
+                    Log.Warning("[RimExodus.Compat] WavesApi v" + version
                         + " has no AddShoreBeyondMap (needs 1.5.0+/API 4); shore beyond the map is off.");
                     return;
                 }
-                WavesApi.AddShoreBeyondMap(ShoreBeyond.Ask);
+
+                var addMethod = apiType.GetMethod("AddShoreBeyondMap", BindingFlags.Public | BindingFlags.Static);
+                if (addMethod == null)
+                {
+                    Log.Warning("[RimExodus.Compat] WavesApi v" + version
+                        + " has no AddShoreBeyondMap (needs 1.5.0+/API 4); shore beyond the map is off.");
+                    return;
+                }
+
+                var parameters = addMethod.GetParameters();
+                var provider = parameters.Length == 1
+                    ? ShoreBeyond.CreateProviderDelegate(parameters[0].ParameterType)
+                    : null;
+                if (provider == null)
+                {
+                    Log.Warning("[RimExodus.Compat] shore-beyond provider type mismatch; shore beyond the map is off.");
+                    return;
+                }
+
+                addMethod.Invoke(null, new object[] { provider });
                 shoreRegistered = true;
-                Log.Message("[RimExodus.Compat] shore-beyond provider registered (WavesApi v" + WavesApi.Version + ").");
+                Log.Message("[RimExodus.Compat] shore-beyond provider registered (WavesApi v" + version + ").");
             }
             catch (Exception error)
             {
@@ -167,9 +214,24 @@ namespace RimExodusWaves
             }
         }
 
+        private static int ApiVersion(Type apiType)
+        {
+            var property = apiType.GetProperty("Version", BindingFlags.Public | BindingFlags.Static);
+            if (property == null) return 0;
+            try { return Convert.ToInt32(property.GetValue(null, null)); }
+            catch { return 0; }
+        }
+
         private static string SafeApiVersion()
         {
-            try { return WavesApi.Version.ToString(); }
+            try
+            {
+                var apiType = WavesCompatPresence.WavesApiType;
+                if (apiType == null) return "?";
+                var property = apiType.GetProperty("Version", BindingFlags.Public | BindingFlags.Static);
+                if (property == null) return "?";
+                return property.GetValue(null, null).ToString();
+            }
             catch { return "?"; }
         }
     }

@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
-using RimWorldWaves;
 using UnityEngine;
 using Verse;
 
@@ -100,13 +98,43 @@ namespace RimExodusWaves
         }
     }
 
-    [HarmonyPatch(typeof(SectionLayer_Waves), nameof(SectionLayer_Waves.Regenerate))]
+    /// <summary>
+    /// 手动安装 Waves 相关的 UV 补丁（仅当 Waves 类型存在时由 WavesCompatMod 调用）。
+    /// 不能用 [HarmonyPatch(typeof(SectionLayer_Waves), ...)]：Waves 是可选的，PatchAll 扫描属性时
+    /// 解析不到 Waves 类型会直接抛异常。
+    /// </summary>
+    internal static class WaveUvSeam
+    {
+        internal static void Install(Harmony harmony, Type wavesType)
+        {
+            if (harmony == null || wavesType == null) return;
+            Patch_Waves_Regenerate_WorldUv.Install(harmony, wavesType);
+            Patch_Waves_Uv_WorldSpace.Install(harmony, wavesType);
+        }
+    }
+
     internal static class Patch_Waves_Regenerate_WorldUv
     {
         private static readonly AccessTools.FieldRef<SectionLayer, Section> SectionRef =
             AccessTools.FieldRefAccess<SectionLayer, Section>("section");
 
-        private static void Prefix(SectionLayer_Waves __instance)
+        internal static void Install(Harmony harmony, Type wavesType)
+        {
+            try
+            {
+                var target = AccessTools.Method(wavesType, "Regenerate");
+                if (target == null) return;
+                harmony.Patch(target,
+                    prefix: new HarmonyMethod(AccessTools.Method(typeof(Patch_Waves_Regenerate_WorldUv), nameof(Prefix))),
+                    postfix: new HarmonyMethod(AccessTools.Method(typeof(Patch_Waves_Regenerate_WorldUv), nameof(Postfix))));
+            }
+            catch (Exception error)
+            {
+                Log.Warning("[RimExodus.Compat] wave UV seam: Regenerate patch failed: " + error.Message);
+            }
+        }
+
+        private static void Prefix(SectionLayer __instance)
         {
             try
             {
@@ -126,7 +154,6 @@ namespace RimExodusWaves
     }
 
     /// <summary>把 13 个私有静态 UV 函数（float x, float z, float distance → Vector3）改成世界坐标。</summary>
-    [HarmonyPatch]
     internal static class Patch_Waves_Uv_WorldSpace
     {
         private static readonly string[] UvMethodNames =
@@ -137,17 +164,19 @@ namespace RimExodusWaves
             "SwashUv", "SwashTurnedUv"
         };
 
-        private static IEnumerable<MethodBase> TargetMethods()
+        internal static void Install(Harmony harmony, Type wavesType)
         {
             var found = 0;
+            var prefix = new HarmonyMethod(AccessTools.Method(typeof(Patch_Waves_Uv_WorldSpace), nameof(Prefix)));
             for (var i = 0; i < UvMethodNames.Length; i++)
             {
                 MethodInfo method = null;
-                try { method = AccessTools.Method(typeof(SectionLayer_Waves), UvMethodNames[i], new[] { typeof(float), typeof(float), typeof(float) }); }
+                try { method = AccessTools.Method(wavesType, UvMethodNames[i], new[] { typeof(float), typeof(float), typeof(float) }); }
                 catch { }
                 if (method == null) continue;
                 found++;
-                yield return method;
+                try { harmony.Patch(method, prefix: prefix); }
+                catch (Exception error) { Log.Warning("[RimExodus.Compat] wave UV seam: patch " + UvMethodNames[i] + " failed: " + error.Message); }
             }
             Log.Warning("[RimExodus.Compat] wave UV seam: patched " + found + "/" + UvMethodNames.Length + " UV functions.");
         }

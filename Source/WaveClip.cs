@@ -5,7 +5,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimExodus;
-using RimWorldWaves;
 using UnityEngine;
 using Verse;
 

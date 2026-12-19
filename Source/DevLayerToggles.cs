@@ -1,11 +1,15 @@
 #if RIMEXODUS_DEV_PROBES
+using System;
 using System.IO;
 using HarmonyLib;
-using RimWorldWaves;
 using UnityEngine;
+using Verse;
 
 namespace RimExodusWaves
 {
+    // Harmony 目标按名字手动挂（见 DevLayerToggles.Install），不能再用
+    // [HarmonyPatch(typeof(SectionLayer_Waves), ...)]：Waves 是可选的，PatchAll 扫到缺类型的属性会崩。
+
     /// <summary>
     /// **dev-only** 运行时图层开关（`%TEMP%` 文件门控），用来回答"这条像素到底是哪一层画的"。
     ///
@@ -57,12 +61,28 @@ namespace RimExodusWaves
                 neighbourWavesOff = false;
             }
         }
+
+        internal static void Install(Harmony harmony)
+        {
+            try
+            {
+                var wavesType = WavesCompatPresence.SectionLayerWavesType;
+                if (harmony == null || wavesType == null) return;
+                var target = AccessTools.Method(wavesType, "DrawLayer");
+                if (target == null) return;
+                harmony.Patch(target,
+                    prefix: new HarmonyMethod(AccessTools.Method(typeof(Patch_DevNoHostWaves), nameof(Patch_DevNoHostWaves.Prefix))));
+            }
+            catch (Exception error)
+            {
+                Log.Warning("[RimExodus.Compat] dev no-host-waves binding failed: " + error.Message);
+            }
+        }
     }
 
-    [HarmonyPatch(typeof(SectionLayer_Waves), nameof(SectionLayer_Waves.DrawLayer))]
     internal static class Patch_DevNoHostWaves
     {
-        private static bool Prefix()
+        internal static bool Prefix()
         {
             return !DevLayerToggles.HostWavesOff;
         }

@@ -1,6 +1,8 @@
 #version 450
 
-// bug241: copy of RavenRace's SacredLight screen-effect math with a host hexagon boundary fade.
+// bug241: copy of RavenRace's SacredLight screen-effect math with a hexagon boundary fade.
+// One pass is added per active hub on the host or any visible loaded map; neighbour passes
+// translate their hub + hex edges into host-local view coordinates.
 // Only one sampler (_MainTex) is declared: Waylith custom ShaderDefs must not add a second sampler
 // (bug236: a second sampler caused VK_ERROR_DEVICE_LOST / WriteInvalidEXT).
 
@@ -135,9 +137,16 @@ void main()
     // Same host-display ground mapping as Raven: world = origin + axisX * uv.x + axisY * uv.y.
     vec2 world = u._WorldOrigin.xy + u._WorldAxisX.xy * vUv.x + u._WorldAxisY.xy * vUv.y;
 
-    // Keep Raven's original square step as an outer guard; hex fade zeroes the aura at the true seam.
-    float squareMask = step(0.0, world.x) * step(0.0, world.y)
-        * step(world.x, u._MapSize.x) * step(world.y, u._MapSize.y);
+    // Host pass keeps Raven's original square step as an outer guard (mask.w == 0); hex fade zeroes
+    // the aura at the true seam. Neighbor passes set mask.w == 1 (square guard disabled, huge
+    // _MapSize): world is in host-local coordinates which can be negative, so the six hex edge
+    // planes alone confine the aura to the source map's translated footprint.
+    float squareMask = 1.0;
+    if (u._WavesRavenMask.w < 0.5)
+    {
+        squareMask = step(0.0, world.x) * step(0.0, world.y)
+            * step(world.x, u._MapSize.x) * step(world.y, u._MapSize.y);
+    }
     float fade = BoundaryFade(world);
 
     vec3 aura = Aura_0(world);

@@ -26,9 +26,13 @@ namespace RimExodusWaves
     ///   5/6 边全开，band = DaHazeGeometry.Band = 24（与天气边界一致）；
     /// - legacy / native off / Raven 缺失 / shader 不可用 / 绑定失败 / 设置关 / 门控开
     ///   → fail-open 保留原 Ravens 材质与行为；不逐帧抛异常（log once）。
-    ///
-    /// 已知限制：Find.CurrentMap 没有 FullLight 源时 Raven 原 BuildFrame 仍会提前 return，
-    /// 因此换焦到无源邻图时整层 SacredLight 消失的问题本修不改变（A 方案另议）。
+    /// - 世界空间跨图（bug241 跟进）：激活时 Prefix 接管 BuildFrame 并返回 false，由
+    ///   RavenSacredLightWorld 对全部已加载地图按 Map 维护 Raven 等价 fade 状态（切焦持久）、
+    ///   host+非 host 所有有源地图都生成 pass；邻图 hub 与六边形 footprint 用 RE 邻图偏移
+    ///   （NeighborViewOffset / 链接 BFS，含 2-hop）平移到 host 本地坐标；邻图 pass 用
+    ///   mask.w=1 关闭方形 `_MapSize` guard（host 本地坐标可为负），host pass 保持原样
+    ///   （mask.w=0 + host `_MapSize`）。原版在 Find.CurrentMap 无源时提前 return 导致整层
+    ///   消失的问题因此修复；Raven/RimUnity 软绑定失败或异常时回退原 BuildFrame。
     /// </summary>
     internal static class RavenSacredLightCompat
     {
@@ -51,7 +55,9 @@ namespace RimExodusWaves
         private static MethodInfo buildFrameMethod;
         private static FieldInfo materialField;
         private static FieldInfo propertiesField;
+        private static FieldInfo mapField;
         private static Type materialFieldType;
+        private static Type frameBuilderType;
 
         private static bool loggedBindFailure;
         private static bool loggedShaderMissing;
@@ -115,6 +121,10 @@ namespace RimExodusWaves
         private static int cachedSizeX = -1;
         private static int cachedSizeZ = -1;
         private static int hostEdgeCount;
+        private static float hostMinX;
+        private static float hostMaxX;
+        private static float hostMinZ;
+        private static float hostMaxZ;
 
         private static readonly int[] EdgeIds =
         {
@@ -150,6 +160,8 @@ namespace RimExodusWaves
                     ?? AccessTools.Field(clipType, "material");
                 propertiesField = clipType.GetField("properties", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                     ?? AccessTools.Field(clipType, "properties");
+                mapField = clipType.GetField("map", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    ?? AccessTools.Field(clipType, "map");
                 try
                 {
                     var methods = clipType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -158,6 +170,12 @@ namespace RimExodusWaves
                 }
                 catch { }
                 if (buildFrameMethod == null) buildFrameMethod = AccessTools.Method(clipType, "BuildFrame");
+                try
+                {
+                    var frameParams = buildFrameMethod != null ? buildFrameMethod.GetParameters() : null;
+                    if (frameParams != null && frameParams.Length == 1) frameBuilderType = frameParams[0].ParameterType;
+                }
+                catch { frameBuilderType = null; }
                 if (harmony == null || buildFrameMethod == null || materialField == null || propertiesField == null)
                 {
                     BindFailure = "RavenSacredLightClip member(s) not found";
@@ -206,7 +224,7 @@ namespace RimExodusWaves
             return FindLoadedType("RavenRace.Features.PostProcessing.SacredLight.RavenSacredLightClip");
         }
 
-        private static Type FindLoadedType(string fullName)
+        internal static Type FindLoadedType(string fullName)
         {
             try
             {
@@ -276,7 +294,7 @@ namespace RimExodusWaves
             try
             {
                 Log.Warning("[RimExodus.Compat] Raven SacredLight fade runtime error ("
-                    + error.GetType().Name + ": " + error.Message + "); fallback to square mask.");
+                    + error.GetType().Name + ": " + error.Message + "); fallback to original Raven path.");
             }
             catch { }
         }
@@ -666,7 +684,7 @@ namespace RimExodusWaves
             catch { }
         }
 
-        private static void BuildFramePrefix(object __instance)
+        private static bool BuildFramePrefix(object __instance, object __0)
         {
 #if RIMEXODUS_DEV_PROBES
             if (__instance != null)
@@ -675,7 +693,7 @@ namespace RimExodusWaves
                 ProbeBuildFrameCalls++;
             }
 #endif
-            if (!Bound || __instance == null) return;
+            if (!Bound || __instance == null) return true;
             try
             {
                 var host = Find.CurrentMap;
@@ -692,7 +710,7 @@ namespace RimExodusWaves
 #if RIMEXODUS_DEV_PROBES
                         ProbeSwapAttempts++;
 #endif
-                        if (!TrySwapMaterial(__instance, current)) return;
+                        if (!TrySwapMaterial(__instance, current)) return true;
 #if RIMEXODUS_DEV_PROBES
                         ProbeSwapSuccesses++;
 #endif
@@ -702,7 +720,7 @@ namespace RimExodusWaves
                     else
                     {
                         LogUnknownMaterial(current);
-                        return;
+                        return true;
                     }
                 }
                 else if (!active && ours)
@@ -715,12 +733,12 @@ namespace RimExodusWaves
 #if RIMEXODUS_DEV_PROBES
                         ProbeRestoreSuccesses++;
 #endif
-                        return;
+                        return true;
                     }
                 }
-                if (!ours) return;
+                if (!ours) return true;
                 var block = propertiesField.GetValue(__instance) as MaterialPropertyBlock;
-                if (block == null) return;
+                if (block == null) return true;
                 var magenta = false;
 #if RIMEXODUS_DEV_PROBES
                 magenta = ProbeGateExists(MagentaGateFileName);
@@ -737,6 +755,18 @@ namespace RimExodusWaves
                 if (active && host != null)
                 {
                     EnsureHostEdges(host);
+                    if (hostEdgeCount > 0 && __0 != null && frameBuilderType != null)
+                    {
+                        if (RavenSacredLightWorld.TryTakeOver(__0, frameBuilderType, current, materialFieldType,
+                            block, host, magenta, out _))
+                        {
+                            try { if (mapField != null) mapField.SetValue(__instance, host); } catch { }
+                            LogActiveOnce();
+                            return false;
+                        }
+                    }
+                    // Fallback: let Raven's original BuildFrame run with our material and the host
+                    // hex fade (the previous bug241 behaviour).
                     WriteMask(block, hostEdgeCount, magenta);
                     if (hostEdgeCount > 0)
                     {
@@ -745,23 +775,13 @@ namespace RimExodusWaves
                             var e = edges[i];
                             block.SetVector(EdgeIds[i], new Vector4(e.nx, e.nz, e.c, 0f));
                         }
-                        if (!loggedActive)
-                        {
-                            loggedActive = true;
-                            try
-                            {
-                                Log.Message("[RimExodus.Compat] ravenSacredLight=fade tile="
-                                    + cachedTile + " edges=" + hostEdgeCount + " band=" + Band + ".");
-                            }
-                            catch { }
-                        }
+                        LogActiveOnce();
                     }
+                    return true;
                 }
-                else
-                {
-                    // Keep our shader identical to Raven's square-masked behaviour when disabled.
-                    WriteMask(block, 0, magenta);
-                }
+                // Keep our shader identical to Raven's square-masked behaviour when disabled.
+                WriteMask(block, 0, magenta);
+                return true;
             }
             catch (Exception error)
             {
@@ -778,7 +798,51 @@ namespace RimExodusWaves
                 }
                 catch { }
                 LogRuntimeErrorOnce(error);
+                return true;
             }
+        }
+
+        private static void LogActiveOnce()
+        {
+            if (loggedActive) return;
+            loggedActive = true;
+            try
+            {
+                Log.Message("[RimExodus.Compat] ravenSacredLight=fade tile="
+                    + cachedTile + " edges=" + hostEdgeCount + " band=" + Band + ".");
+            }
+            catch { }
+        }
+
+        internal static bool WorldHostGeometryReady => hostEdgeCount > 0;
+        internal static int WorldHostEdgeCount => hostEdgeCount;
+
+        internal static void GetWorldHostEdge(int index, out float nx, out float nz, out float c)
+        {
+            nx = 0f;
+            nz = 0f;
+            c = 0f;
+            if (index < 0 || index >= hostEdgeCount) return;
+            var e = edges[index];
+            nx = e.nx;
+            nz = e.nz;
+            c = e.c;
+        }
+
+        internal static void GetWorldHostBounds(out float minX, out float maxX, out float minZ, out float maxZ)
+        {
+            minX = hostMinX;
+            maxX = hostMaxX;
+            minZ = hostMinZ;
+            maxZ = hostMaxZ;
+        }
+
+        internal static void NoteWorldError(Exception error)
+        {
+#if RIMEXODUS_DEV_PROBES
+            try { ProbeLastError = error.GetType().Name + ": " + error.Message; } catch { }
+#endif
+            LogRuntimeErrorOnce(error);
         }
 
         private static void WriteMask(MaterialPropertyBlock block, int count, bool magentaDebug)
@@ -807,6 +871,7 @@ namespace RimExodusWaves
             {
                 cachedMap = null;
                 hostEdgeCount = 0;
+                hostMinX = hostMaxX = hostMinZ = hostMaxZ = 0f;
                 return;
             }
             var tile = host.Tile.Valid ? host.Tile.tileId : -1;
@@ -818,6 +883,7 @@ namespace RimExodusWaves
             cachedSizeX = host.Size.x;
             cachedSizeZ = host.Size.z;
             hostEdgeCount = 0;
+            hostMinX = hostMaxX = hostMinZ = hostMaxZ = 0f;
             if (tile < 0) return;
             try
             {
@@ -827,12 +893,27 @@ namespace RimExodusWaves
                     LogPolygonError("edge count=" + (polygon != null ? polygon.Count : 0));
                     return;
                 }
+                var minX = polygon[0].x;
+                var maxX = polygon[0].x;
+                var minZ = polygon[0].y;
+                var maxZ = polygon[0].y;
+                for (var i = 1; i < polygon.Count; i++)
+                {
+                    if (polygon[i].x < minX) minX = polygon[i].x;
+                    if (polygon[i].x > maxX) maxX = polygon[i].x;
+                    if (polygon[i].y < minZ) minZ = polygon[i].y;
+                    if (polygon[i].y > maxZ) maxZ = polygon[i].y;
+                }
                 var inward = DaHazeGeometry.BuildInwardEdges(polygon);
                 if (inward == null || inward.Count != polygon.Count)
                 {
                     LogPolygonError("inward edges mismatch");
                     return;
                 }
+                hostMinX = minX;
+                hostMaxX = maxX;
+                hostMinZ = minZ;
+                hostMaxZ = maxZ;
                 var count = Math.Min(inward.Count, MaxEdges);
                 for (var i = 0; i < count; i++)
                 {

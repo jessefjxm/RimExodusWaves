@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using RimExodus;
-using RimWorldWaves;
 using UnityEngine;
 using RimWorld;
 using Verse;
@@ -72,7 +71,7 @@ namespace RimExodusWaves
                 SectionLayer waves = null;
                 if (layers != null)
                     for (var i = 0; i < layers.Count; i++)
-                        if (layers[i] is SectionLayer_Waves) { waves = layers[i]; break; }
+                        if (WavesCompatPresence.IsWavesLayer(layers[i])) { waves = layers[i]; break; }
 
                 var text = "map=" + neighbour.uniqueID + " sec=" + section.CellRect.minX + "," + section.CellRect.minZ
                            + " off=" + offset.x + "," + offset.z
@@ -138,7 +137,7 @@ namespace RimExodusWaves
             if (!Active || renderer == null || neighbour == null || section == null || layer == null) return;
             // 2026-12-06：浪层**和**水面层（Watergen）都复制 —— 缝里要的是"邻图自己的水+浪"，
             // 而不是 Borderless 平铺的那层没有涟漪的水。
-            var isWave = layer is SectionLayer_Waves;
+            var isWave = WavesCompatPresence.IsWavesLayer(layer);
             // 2026-12-06：水面层那一路会引入暗色斑点（深度通道与补画的平水面混叠），
             // 实测不如只要浪层干净，先关掉；要再试就把 CopyWaterLayer 改 true 并重测。
             var isWater = CopyWaterLayer && !isWave && layer.GetType().Name == "SectionLayer_Watergen";

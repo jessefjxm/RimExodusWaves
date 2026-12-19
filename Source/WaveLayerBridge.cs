@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimExodus;
 using RimExodus.Maps;
-using RimWorldWaves;
 using Unity.Collections;
 using UnityEngine;
 using Verse;
@@ -43,8 +42,8 @@ namespace RimExodusWaves
     {
         private static AccessTools.FieldRef<MapDrawer, Section[,]> SectionsRef;
         private static MethodInfo CollectLayerMethod;
-        private static AccessTools.FieldRef<SectionLayer_Waves, int> FieldVersionRef;
-        private static AccessTools.FieldRef<SectionLayer_Waves, List<LayerSubMesh>> GlowRef;
+        private static AccessTools.FieldRef<object, int> FieldVersionRef;
+        private static AccessTools.FieldRef<object, List<LayerSubMesh>> GlowRef;
         private static MethodInfo FrameUpdateMethod;
         private static PropertyInfo GlowingProperty;
         private static MethodInfo VersionOfMethod;
@@ -52,7 +51,7 @@ namespace RimExodusWaves
         /// <summary>SnowGrid.depthGrid（private NativeArray&lt;float&gt;），用于临时镜像雪深。</summary>
         private static AccessTools.FieldRef<SnowGrid, NativeArray<float>> SnowDepthRef;
 
-        private static readonly Type WavesLayerType = typeof(SectionLayer_Waves);
+        private static readonly Type WavesLayerType = WavesCompatPresence.SectionLayerWavesType;
 
         /// <summary>标准子网格层（反射 CollectLayer）。</summary>
         private static readonly List<Type> SubmeshLayerTypes = new List<Type>();
@@ -121,11 +120,14 @@ namespace RimExodusWaves
             }
             catch (Exception error) { Log.Error("[RimExodus.Compat] CollectLayer lookup failed: " + error.Message); }
 
-            try { FieldVersionRef = AccessTools.FieldRefAccess<SectionLayer_Waves, int>("fieldVersion"); }
-            catch (Exception error) { Log.Warning("[RimExodus.Compat] SectionLayer_Waves.fieldVersion not found: " + error.Message); }
+            if (WavesLayerType != null)
+            {
+                try { FieldVersionRef = AccessTools.FieldRefAccess<int>(WavesLayerType, "fieldVersion"); }
+                catch (Exception error) { Log.Warning("[RimExodus.Compat] SectionLayer_Waves.fieldVersion not found: " + error.Message); }
 
-            try { GlowRef = AccessTools.FieldRefAccess<SectionLayer_Waves, List<LayerSubMesh>>("glow"); }
-            catch (Exception error) { Log.Warning("[RimExodus.Compat] SectionLayer_Waves.glow not found: " + error.Message); }
+                try { GlowRef = AccessTools.FieldRefAccess<List<LayerSubMesh>>(WavesLayerType, "glow"); }
+                catch (Exception error) { Log.Warning("[RimExodus.Compat] SectionLayer_Waves.glow not found: " + error.Message); }
+            }
 
             try
             {
@@ -443,7 +445,9 @@ namespace RimExodusWaves
         private static int CollectWaves(SeamlessTileRenderer renderer, Map neighbour, IntVec3 offset, Section section,
             Matrix4x4 matrix, int shoreVersion, bool glowing)
         {
-            var layer = section.GetLayer(WavesLayerType) as SectionLayer_Waves;
+            var wavesType = WavesLayerType;
+            if (wavesType == null) return 0;
+            var layer = section.GetLayer(wavesType) as SectionLayer;
             if (layer == null || !layer.Visible) return 0;
 
             if (layer.Dirty || (shoreVersion >= 0 && FieldVersionRef != null && FieldVersionRef(layer) != shoreVersion))
@@ -457,7 +461,8 @@ namespace RimExodusWaves
                 }
             }
 
-            var glow = GlowRef == null ? null : GlowRef(layer);
+            List<LayerSubMesh> glow = null;
+            if (GlowRef != null) glow = GlowRef(layer);
             if (glow != null)
             {
                 for (var i = 0; i < glow.Count; i++)

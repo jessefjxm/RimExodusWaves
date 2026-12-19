@@ -1,24 +1,39 @@
-[b]RimExodus × Waves — One Continuous Sea[/b]
+[b]RimExodus Visual Compat — Neighbour Visual Compatibility[/b]
 
 An add-on pack for RimExodus (Seamless World): joins per-map visual layers — waves, rivers, snow, weather, fog and light — across map seams. Upstream mods untouched; only public APIs + Harmony patches.
 
+[img]https://images.steamusercontent.com/ugc/15189047513648895463/A5C70C8BC31E9C4BBEBC46EB56F0151880ECBBAA/[/img]
+
 [b]WHAT IT DOES[/b]
 • Waves (RimWorld: Waves): surf crosses seams instead of stopping at the border; shoreline extends past the map edge (dormant neighbours answer too), removing fake coastline/foam at the hexagon edge; square-border white line fixed; wave textures world-space; void sea cells at seam keep waves.
+[img]https://images.steamusercontent.com/ugc/9313973013078003063/86F7A2CD91DDD1A7C4504C4D650E106DB46A12D9/[/img]
 • Rivers and lakes (Living Waters): also drawn on neighbouring maps, with world-space textures (no jump or seam line).
+[img]https://images.steamusercontent.com/ugc/17593245984649081037/D06BE9038C51D06AF775598440252FAA4CE1D3AB/[/img]
+[img]https://images.steamusercontent.com/ugc/15436272907144315418/0705584483B49ED4B0DDD3FC05121EA21B879560/[/img]
 • Snow and eaves (vanilla + Weather Reimagined): neighbours show snow, eaves, snow on trees, shadows and depth. Weather Reimagined's per-map state (roof/mountain/door/tree masks, roof/fire shadows, shadow colours/atlas, ice mask/material, snow caches, big-tree flame height) is kept per visible map, so several maps behave correctly.
+[img]https://images.steamusercontent.com/ugc/12817943666917166444/3646DFB171FE2413B500926D66BAA9B884BEEE7F/[/img]
 • Atmosphere (Dynamic Atmosphere): cloud shadows become one world-anchored field, continuous across seams, no view jumps, speed matched to map wind; cloud cover/darkness blend between maps by camera position (24-cell band, ~2s ease on focus). Haze, rain, snow and ripples draw per map in world space, fading over 24 cells between weathers; weather overlays (vanilla/Weather Reimagined) fade at the same boundary.
+[img]https://images.steamusercontent.com/ugc/9895051394639884844/9290DF8DF910D6424D45F4A7535DEAE1D8C401E7/[/img]
+[img]https://images.steamusercontent.com/ugc/11042886289577816726/9FC236481F6AF877C5700390DF5BA465F596EDE2/[/img]
+• Weather events and aurora (Weather Reimagined / Dynamic Atmosphere): lightning, hurricanes and aurora keep their original mod look; aurora is drawn in the focused map's sky as before (a per-map effect, not extended to neighbour skies).
+[img]https://images.steamusercontent.com/ugc/9253315223258355465/56F724406D3FFFBF15357CE8CD993A01F449CB10/[/img]
+[img]https://images.steamusercontent.com/ugc/15187956830731429647/C79EFAAEA18192725DA518861A1A0F6FD5E7E08A/[/img]
 • Fog colour (FogColorChanger): automatic rock fog colour blends across map palettes in world space (24-cell edge blend), no left/right split at seams; alpha preserved, no whole-map recolour.
+[img]https://images.steamusercontent.com/ugc/13212199581143716120/02A6D38D777A9A1708FF7B8E6DC1D3DE6A649549/[/img]
 • Terrain seams (SmoothTerrain): fixes black void strips/jagged dark bands at land and ocean seams with shader terrain; render-only, saves/terrain unchanged.
+[img]https://images.steamusercontent.com/ugc/17286151735642781676/58E14357138241DDD2C5F73B34B6E19E15B59CE2/[/img]
 • Frost and sky (Quiet Wonders): white frost becomes one cross-map world frost field — same patches by world coordinate, forming and fading over ~6 in-game hours with each map's climate. To avoid flicker and extra fog, its cloud shadows/fog banks are not drawn per map under multi-map rendering (focused map too).
-• Full-map glow (RavenRace SunRaiser hub, newly added): fades over 24 cells inside the hexagonal boundary instead of cutting off at the square edge; colour, strength and animation unchanged. Limit: focusing a neighbour map without a glow source still hides it.
-• With RimExodus Borderless: its full-speed weather/snow/ice updates keep neighbours snowing, freezing and thawing in sync.
+[img]https://images.steamusercontent.com/ugc/17088061352213152425/1B32F1579E9E780950EDA917AA532CAD148A4212/[/img]
+• Full-map glow (RavenRace SunRaiser hub, newly added): fades over 24 cells inside the true hexagonal boundary instead of cutting off at the square edge; colour, strength and animation unchanged. With several maps visible, each map's FullLight sources draw on that map's own true hex footprint; focusing a neighbour map with no FullLight source no longer hides the whole layer.
+[img]https://images.steamusercontent.com/ugc/12817943666917166444/3646DFB171FE2413B500926D66BAA9B884BEEE7F/[/img]
+• With RimExodus Borderless: Borderless keeps neighbour weather, snow and freezing updates at full speed, so neighbours snow, freeze and thaw in sync.
 
 [b]SETTINGS[/b]
 Toggles: neighbour waves/rivers/snow/eaves/shadows, shore beyond map, world-space wave/river UVs, void-as-sea at hexagon, wave overlap clip/fade, Dynamic Atmosphere cloud field, Weather Reimagined per-map state, FogColorChanger seam fog, SmoothTerrain seam fix, Quiet Wonders host-only draw/world frost, RavenRace glow fade, debug log. Default on (log off), each switchable.
 
 [b]REQUIRES[/b]
-Harmony, RimExodus Framework, RimExodus — Seamless World and RimWorld: Waves (RimWorld 1.7; see dependencies).
-Optional: Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain, Quiet Wonders, RavenRace (no effect when absent).
+Harmony, RimExodus Framework and RimExodus — Seamless World (RimWorld 1.7; see dependencies).
+Optional: RimWorld: Waves, Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain, Quiet Wonders, RavenRace (no effect when absent).
 RimExodus needs high-compatibility native neighbour rendering (nativeNeighborRendering=true); legacy is fallback only; legacy seam/rendering issues are out of scope (not guaranteed, not fixed).
 Recommended: RimExodus Borderless for full-speed neighbour weather/snow/ice updates.
 

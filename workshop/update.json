@@ -2,18 +2,17 @@
   {
     "folder": "RimExodusWaves",
     "packageId": "RimExodus.WavesCompat",
-    "name_en": "RimExodus × Waves — 连成一片的海",
-    "name_zh": "RimExodus × Waves — 连成一片的海",
+    "name_en": "RimExodus Visual Compat — 邻图视觉兼容",
+    "name_zh": "RimExodus Visual Compat — 邻图视觉兼容",
     "preview": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\About\\Preview.png",
     "description_en": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\workshop\\description-en.txt",
     "description_zh": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\workshop\\description-zh.txt",
-    "note_en": "Major content update: wave, river, snow, weather, fog, terrain and glow continuity across neighbouring maps, with compatibility for Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain, Quiet Wonders and RavenRace (new: RavenRace SunRaiser hub full-map glow fades at the hexagonal boundary); the description was rewritten for players; screenshots are updated.",
-    "note_zh": "主要内容更新：新增对 Living Waters、Weather Reimagined、Dynamic Atmosphere、FogColorChanger、SmoothTerrain、Quiet Wonders、RavenRace（渡鸦的浴日中枢「全图辉光」六边形边界渐变）的兼容，邻图之间的海浪、河流、积雪、天气、雾色、地形与光效连成一片；说明改为玩家向并重写；截图全部更新。",
+    "note_en": "Rename to RimExodus Visual Compat — Neighbour Visual Compatibility. RimWorld: Waves is no longer a required item (the mod still loads with Waves absent and enables its Waves patches when present). Added inline screenshots to every feature: stitched colony panorama, aurora, DA hurricane/lightning/cloud shadows, Living Waters river & lake, weather boundary fades and before/after images for fog colour, SmoothTerrain and Quiet Wonders frost. RavenRace SunRaiser full-map glow is now world-space across visible maps and no longer vanishes when focusing a source-less neighbour map.",
+    "note_zh": "名称更正为 RimExodus Visual Compat — 邻图视觉兼容；必须物品里移除 RimWorld: Waves（未安装时本包正常加载，安装后自动启用波浪兼容）；每个功能说明加入配图：拼接殖民地全景、极光、Dynamic Atmosphere 飓风/闪电/云影、Living Waters 河流与湖、天气边界渐变，以及雾色 / SmoothTerrain / Quiet Wonders 白霜的前后对比；RavenRace 浴日中枢「全图辉光」改为跨图世界空间绘制，换焦到无光源邻图时不再整层消失。",
     "workshopDeps": [
       "2009463077",
       "3830299150",
-      "3790423611",
-      "3831078430"
+      "3790423611"
     ],
     "repoAbout": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\About",
     "publishedFileId": "3848620944",
@@ -28,7 +27,17 @@
       "screenshots/04-grassland-snow.jpg",
       "screenshots/05-desert-hurricane.jpg",
       "screenshots/06-forest-snow-raven-glow.jpg",
-      "screenshots/07-boreal-snowfall.jpg"
+      "screenshots/08-panorama-colony.jpg",
+      "screenshots/10-aurora.jpg",
+      "screenshots/11-da-lightning.jpg",
+      "screenshots/12-da-cloud-shadows.jpg",
+      "screenshots/13-lw-river.jpg",
+      "screenshots/14-lw-lake.jpg",
+      "screenshots/15-weather-boundaries.jpg",
+      "screenshots/16-fogcolor-ab.jpg",
+      "screenshots/17-smoothterrain-ab.jpg",
+      "screenshots/18-qw-frost-ab.jpg",
+      "screenshots/09-panorama-full.jpg"
     ]
   }
 ]

@@ -1,4 +1,4 @@
-# RimExodus × Waves — 连成一片的海
+# RimExodus Visual Compat — 邻图视觉兼容
 
 ## **让"只画当前地图"的视觉模组，在 RimExodus 的邻图上也画出来。**
 
@@ -20,8 +20,10 @@ RimExodus（Seamless World）把相邻地块的地图拼成一个连续的世界
 
 > 一句话：RimExodus 让**地图**连起来；本包让**地图上的视觉层**也连起来（native 下由原生逐图渲染承接）。
 
-**依赖**：Harmony → RimExodus Framework → RimExodus — Seamless World → RimWorld: Waves → 本包（`RimExodus.WavesCompat`）。
-可选：Living Waters（河流）、Weather Reimagined（雪檐/阴影/天气）、Dynamic Atmosphere（云影）、FogColorChanger（自动雾色接缝连续）、SmoothTerrain（接缝 void 修复）。**支持** 1.7。
+**依赖**：Harmony → RimExodus Framework → RimExodus — Seamless World → 本包（`RimExodus.WavesCompat`）。
+可选：RimWorld: Waves（波浪）、Living Waters（河流）、Weather Reimagined（雪檐/阴影/天气）、Dynamic Atmosphere（云影）、FogColorChanger（自动雾色接缝连续）、SmoothTerrain（接缝 void 修复）、Quiet Wonders（白霜）、RavenRace（浴日中枢）。**支持** 1.7。
+
+> **2026-12-19**：RimWorld: Waves 已改为**可选**（不再出现在必需物品/`modDependencies`）。本包代码不再编译引用 `RimWorldWaves`，启动时按类型名探测；Waves 未安装时只打一条 warning、跳过全部 Waves 专属补丁，Living Waters/原版雪/雪檐/阴影/DA/WR/FogColorChanger/SmoothTerrain/Quiet Wonders/RavenRace 等兼容照常运行；Waves 安装后按原目标集安装全部补丁（已在无 Waves / 有 Waves 两种 profile 实机冒烟）。
 
 > **本包同时是 RimExodus 对外部模组兼容的统一承载**：Waves / Living Waters / Weather Reimagined / Dynamic Atmosphere
 > 的邻图与多图视觉兼容，以及 FogColorChanger 自动雾色接缝连续、SmoothTerrain 接缝 void 修复，均由
@@ -163,7 +165,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
 | Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) 只在 native 逐图 scope 里对真实 frame host 执行、邻图跳过；**QWSky.Draw(Map,QWSettings) 在 native scope 下全图（含 host）禁用**（bug238：QW fogBanks 默认开会造成焦点雾图多一层/边界；cloudShadows/fogBanks native 下不画，legacy 仍原样）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
 | Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231+F1：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、**按图气候 env + 6h 线性渐退**；rainbow/shafts 不画，QWSky 在 native 下全图禁用）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
-| RavenRace 浴日中枢全图辉光六边形边界渐变（`ravenSacredLightFade`） | 开 | 外部模组兼容（bug241）：仅替换 `RavenSacredLightClip` 私有材质为 Waves ShaderDef `WavesRavenSacredLightFade`（复制 SacredLight 视觉公式/颜色/`_MainTex` Y 翻转 + host 六边形 footprint 24 格 fade，`_WavesRavenEdge0..5`/`_WavesRavenMask`；保留原方形 `step` 作外层保险）；只换该 clip 自己材质副本，不动 Raven 源/共享 `ClMaterialPool`；仅 native 多图 + Raven 已装 + shader 可用 + 设置开 + 门控关才接管；legacy/native off/Raven 缺失/shader 或绑定失败 fail-open 回原材质；反门控 `%TEMP%\rex-raven-sacred-light-fade-off`；已知限制：换焦到无 FullLight 源的邻图时原逻辑整层消失不修 |
+| RavenRace 浴日中枢全图辉光六边形边界渐变（`ravenSacredLightFade`） | 开 | 外部模组兼容（bug241；2026-12-19 世界空间多图扩展）：仅替换 `RavenSacredLightClip` 私有材质为 Waves ShaderDef `WavesRavenSacredLightFade`（复制 SacredLight 视觉公式/颜色/`_MainTex` Y 翻转 + 六边形 footprint 24 格 fade，`_WavesRavenEdge0..5`/`_WavesRavenMask`；host pass 保留原方形 `step`，邻图 pass 用 `_WavesRavenMask.w=1` 关闭方形守卫）；`RavenSacredLightWorld` 为每张可达地图维护 Raven 等价 fade 状态（1.5s 入 / 0.9s 出），从 `Find.Maps` 收集 FullLight 源，按 RE 邻接表 BFS + `NeighborViewOffset` 解析 host-local 偏移，把源地图 hub/六边形边界平移到 host 空间后渲染；host 无源而邻图有源时仍渲染源地图足迹（换焦不消失），多源多图各自出 pass；只换该 clip 自己材质副本，不动 Raven 源/共享 `ClMaterialPool`；仅 native 多图 + Raven 已装 + shader 可用 + 设置开 + 门控关才接管；legacy/native off/Raven 缺失/shader 或绑定失败 fail-open 回原材质；反门控 `%TEMP%\rex-raven-sacred-light-fade-off`（Release 实机：host 无源邻图聚焦 gate-on 出现源地图足迹辉光、gate-off 消失；换回 map0 fade 持续，probe 偏移/hub 数值精确匹配） |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
@@ -557,7 +559,7 @@ dotnet build RimExodusWaves.csproj -c Release -p:DevProbes=true -p:NuGetAudit=fa
 ```
 
 默认引用：游戏根目录（可用 `-p:RimWorldDir=` 覆盖）、工坊 Harmony `2009463077`、
-RimExodus `3790423611`、Waves `3831078430`。产物 `1.7/Assemblies/RimExodusWaves.dll`，
+RimExodus `3790423611`、RimExodus.Maps `3830299150`。**2026-12-19 起不再引用 Waves**（可选，运行时按类型名探测）。产物 `1.7/Assemblies/RimExodusWaves.dll`，
 装机目录 `RimWorld\Mods\RimExodusWaves`。
 
 发布构建不含 `RIMEXODUS_DEV_PROBES`：无 dev 探针类型、无 `%TEMP%` 门控读写、无每帧 `File.Exists`/`rectprobe`；`PerfProbe` 在发布版里只是无副作用 stub。
@@ -609,12 +611,19 @@ shader hard-clips to the host's 300×300 square, so the aura visibly cuts off at
 the true map seam is the hexagonal `SeamlessPolygonGeometry` footprint. A Harmony prefix on
 `RavenSacredLightClip.BuildFrame` swaps only that clip's private material for the Waves ShaderDef
 `WavesRavenSacredLightFade` (same SacredLight formula/colour/UV flip, single `_MainTex` sampler, with
-six `_WavesRavenEdge0..5` outward-normal edges + `_WavesRavenMask=(count, band=24, 0, 0)`), and injects
-the host hex edges into the clip's private property block; the aura fades over 24 cells inside the true
-hex boundary and the original square `step` remains as an outer guard. Raven's source/shared material
-pool are untouched; legacy/native-off/Raven missing/shader or binding failure fail-open to the original
-material, and the option is on by default with no per-frame exceptions (log once). Known limit: focusing
-a neighbour map that has no FullLight source still hides the layer via Raven's own early return (not fixed here).
+six `_WavesRavenEdge0..5` outward-normal edges + `_WavesRavenMask=(count, band=24, magenta, squareGuard)`).
+The 2026-12-19 world-space extension (`RavenSacredLightWorld`) takes over pass generation when active:
+it keeps per-map fade state (1.5 s in / 0.9 s out) for all reachable loaded maps, collects Raven's
+FullLight sources per map, resolves host-local map offsets via the RE neighbour table BFS +
+`NeighborViewOffset`, translates each source map's hub and hex footprint, and draws each map's pass;
+this keeps the glow visible when the focused host map has no FullLight source but a loaded neighbour
+does. Host passes keep the original square `step`; neighbour passes carry the new flag
+`_WavesRavenMask.w=1` to skip that host-square guard. Raven's source/shared material pool are untouched;
+legacy/native-off/Raven missing/shader or binding failure fail-open to the original material, and the
+option is on by default with no per-frame exceptions (log once). Release seat A/B (2026-12-19): focus
+uid6 (no source) + gate-off -> glow gone; gate-on -> source map0 pass at offset (-255,-38), hub
+(-103.5,145.5) matching 151.5-255/183.5-38; focus back map0 -> fade persisted (correlation 0.994).
+Known limit: 2-hop offset composition is best-effort; dormant/generating source maps are not drawn.
 bug238 also pre-resolves unrendered neighbour DA `MapComponent_Atmosphere` own state through the compiled `Resolve()`
 delegate (6-frame per-component throttle, reference-key cache cleared on game/map-list change) before reading neighbour
 haze/precip, so same-weather neighbours no longer produce `nh=0` fade masks/seam ditches; DA haze/precip rendering itself

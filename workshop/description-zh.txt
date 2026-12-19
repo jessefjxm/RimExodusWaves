@@ -1,24 +1,39 @@
-[b]RimExodus × Waves — 连成一片的海[/b]
+[b]RimExodus Visual Compat — 邻图视觉兼容[/b]
 
 RimExodus（Seamless World）的配套扩展包：RimExodus 把相邻地图拼成一个连续的世界，本包让海、河、雪、天气、雾和光效这些原本只画当前地图的视觉层也跨过接缝、连成一片。不改动任何上游 mod 的文件，只用公开接口 + Harmony 补丁。
 
+[img]https://images.steamusercontent.com/ugc/15189047513648895463/A5C70C8BC31E9C4BBEBC46EB56F0151880ECBBAA/[/img]
+
 [b]功能[/b]
 • 波浪（RimWorld: Waves）：邻图的浪面连续铺过接缝，不再到地图边界就停；岸线延伸到图外（休眠的邻图也会回答），六边形地图边不再出现假海岸和假浪花；地图方框边缘的细白线已修复；浪面纹理按世界坐标采样，接缝两侧纹理连续；六边形接缝带里被裁成虚空的海水格也保留浪面。
+[img]https://images.steamusercontent.com/ugc/9313973013078003063/86F7A2CD91DDD1A7C4504C4D650E106DB46A12D9/[/img]
 • 河流与湖泊（Living Waters）：邻图的河流、湖泊水面同样绘制，水面纹理按世界坐标连续，过缝不再跳变或出现细白线。
+[img]https://images.steamusercontent.com/ugc/17593245984649081037/D06BE9038C51D06AF775598440252FAA4CE1D3AB/[/img]
+[img]https://images.steamusercontent.com/ugc/15436272907144315418/0705584483B49ED4B0DDD3FC05121EA21B879560/[/img]
 • 积雪与雪檐（原版雪层 + Weather Reimagined）：邻图也会显示积雪、雪檐、树上的雪以及阴影和纵深；在 RimExodus 多图渲染下，Weather Reimagined 为每张可见地图分别保留屋顶/山体/门/树遮挡、屋顶与火焰阴影、阴影颜色、阴影图集、冰盖遮罩/材质、雪缓存、大树火焰高度等数据，多张地图同时可见时每张都表现正常，不再只有第一张生效或切换时重建。
+[img]https://images.steamusercontent.com/ugc/12817943666917166444/3646DFB171FE2413B500926D66BAA9B884BEEE7F/[/img]
 • 天气氛围（Dynamic Atmosphere）：云影变成一片以世界为锚的连续云场，跨接缝不断开，切换视角也不整体跳变，移动速度与当前地图的风一致；云量和明暗按镜头位置在相邻地图之间以 24 格范围混合，切换焦点约 2 秒缓动；雾、雨、雪、水面涟漪按每张地图自己的天气在世界空间绘制，不同天气之间用 24 格平滑淡出，原版与 Weather Reimagined 的雨雪粒子覆盖层也在同一交界处淡出。
+[img]https://images.steamusercontent.com/ugc/9895051394639884844/9290DF8DF910D6424D45F4A7535DEAE1D8C401E7/[/img]
+[img]https://images.steamusercontent.com/ugc/11042886289577816726/9FC236481F6AF877C5700390DF5BA465F596EDE2/[/img]
+• 天气事件与极光（Weather Reimagined / Dynamic Atmosphere）：闪电、飓风、极光等原有天气事件效果保留；极光按原 mod 在当前聚焦地图的天空显示（逐图效果，不扩展到邻图天空）。
+[img]https://images.steamusercontent.com/ugc/9253315223258355465/56F724406D3FFFBF15357CE8CD993A01F449CB10/[/img]
+[img]https://images.steamusercontent.com/ugc/15187956830731429647/C79EFAAEA18192725DA518861A1A0F6FD5E7E08A/[/img]
 • 雾色（FogColorChanger）：自动岩石雾色按世界坐标在各地图调色板之间混合（边缘 24 格渐变），接缝两侧不再被硬分成左右两半；保留原透明度，不会把整张地图重新染色。
+[img]https://images.steamusercontent.com/ugc/13212199581143716120/02A6D38D777A9A1708FF7B8E6DC1D3DE6A649549/[/img]
 • 地形接缝（SmoothTerrain）：修复启用 SmoothTerrain 着色器地形后，陆地与海面接缝处的黑色空隙条带和锯齿状暗带；只影响画面，不改存档和地形数据。
+[img]https://images.steamusercontent.com/ugc/17286151735642781676/58E14357138241DDD2C5F73B34B6E19E15B59CE2/[/img]
 • 白霜与云雾（Quiet Wonders）：白霜变成跨地图连续的世界霜场，同一片霜斑在不同地图上的位置一致，按各自地图的气候和约 6 个游戏小时逐渐形成或消退。为避免切图时白霜与云雾闪烁、雾图多出一层，Quiet Wonders 自带的云影与雾天幕在 RimExodus 多图渲染下不再逐图绘制（含当前地图）。
-• 全图辉光（RavenRace 渡鸦的浴日中枢，本次新增）：浴日中枢的「全图辉光」在真正的地图六边形边界内侧 24 格内平滑淡出，不再沿方形地图边缘硬切；原有颜色、强度和动画保持不变。已知限制：把焦点切到没有全图辉光来源的邻图时，原 mod 的逻辑仍会让这一层整层消失。
+[img]https://images.steamusercontent.com/ugc/17088061352213152425/1B32F1579E9E780950EDA917AA532CAD148A4212/[/img]
+• 全图辉光（RavenRace 渡鸦的浴日中枢，本次新增）：浴日中枢的「全图辉光」在真正的地图六边形边界内侧 24 格内平滑淡出，不再沿方形地图边缘硬切；原有颜色、强度和动画保持不变。多张地图同时可见时，每张图的光源都按自己的真地图边界绘制；把焦点切到没有全图辉光来源的邻图时，有光的地图仍保留自己的辉光，不再整层消失。
+[img]https://images.steamusercontent.com/ugc/12817943666917166444/3646DFB171FE2413B500926D66BAA9B884BEEE7F/[/img]
 • 与 RimExodus Borderless 搭配：邻图天气、积雪、结冰的全速更新由 Borderless 负责，同时启用后邻图会与当前地图同步下雪、结冰、化冰；本包只负责画面，不修改任何上游 mod。
 
 [b]设置[/b]
 逐项开关：邻图波浪、邻图河流、邻图积雪、邻图雪檐、邻图阴影、图外岸线由邻图回答、波浪/河流纹理用世界坐标、六边形外按海处理、浪面重叠裁剪（含重叠淡出格数）、Dynamic Atmosphere 云影全局化、Weather Reimagined 多图每图状态、FogColorChanger 接缝雾色、SmoothTerrain 接缝修复、Quiet Wonders 主图绘制与世界霜场、RavenRace 全图辉光边界渐变、诊断日志。除诊断日志外默认全部开启，每项都可以单独关掉。
 
 [b]依赖[/b]
-Harmony、RimExodus Framework、RimExodus — Seamless World、RimWorld: Waves（见右侧依赖列表）。
-可选：Living Waters、Weather Reimagined、Dynamic Atmosphere、FogColorChanger、SmoothTerrain、Quiet Wonders、RavenRace；未安装时对应兼容完全不生效。
+Harmony、RimExodus Framework、RimExodus — Seamless World（见右侧依赖列表）。
+可选：RimWorld: Waves、Living Waters、Weather Reimagined、Dynamic Atmosphere、FogColorChanger、SmoothTerrain、Quiet Wonders、RavenRace；未安装时对应兼容完全不生效。
 RimExodus 需开启「高兼容性原版邻图渲染」（nativeNeighborRendering=true）；legacy 只作回退，legacy 下的接缝/渲染问题不在支持范围（不保证、不修）。
 推荐同时启用 RimExodus Borderless：邻图天气、积雪、结冰的全速更新由 Borderless 负责，开启后邻图会与当前地图同步下雪、结冰、化冰。
 

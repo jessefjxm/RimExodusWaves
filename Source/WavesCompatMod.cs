@@ -131,6 +131,8 @@ namespace RimExodusWaves
                 "RimExodusWaves_QwNativeHostOnlyTip".Translate());
             listing.CheckboxLabeled("RimExodusWaves_QwFrostGlobal".Translate(), ref Settings.qwFrostGlobal,
                 "RimExodusWaves_QwFrostGlobalTip".Translate());
+            listing.CheckboxLabeled("RimExodusWaves_RavenSacredLightFade".Translate(), ref Settings.ravenSacredLightFade,
+                "RimExodusWaves_RavenSacredLightFadeTip".Translate());
 
             listing.GapLine();
             listing.CheckboxLabeled("RimExodusWaves_DebugLog".Translate(), ref Settings.debugLog,
@@ -213,6 +215,9 @@ namespace RimExodusWaves
         // native + qwNativeHostOnly 开时，邻图 QWLandscape.Draw 只画霜（按图状态隔离 + 世界坐标霜斑 + RE 全局雪 +
         // host 环境）；关闭则完全回 2f653f7 的 host-only；qwNativeHostOnly 关时本项不接管。旧 Config 缺省 true。
         public bool qwFrostGlobal = true;
+        // 2026-12-19（bug241）：RavenRace 浴日中枢 SacredLight「全图辉光」在 native 多图下的六边形边界
+        // 24 格渐变（仅替换 RavenSacredLightClip 私有材质，不改 Raven 源/共享材质）。native off/legacy/Raven 缺失零行为。
+        public bool ravenSacredLightFade = true;
 
         public bool debugLog = false;
 
@@ -239,6 +244,7 @@ namespace RimExodusWaves
             Scribe_Values.Look(ref smoothTerrainSeamFix, "smoothTerrainSeamFix", true);
             Scribe_Values.Look(ref qwNativeHostOnly, "qwNativeHostOnly", true);
             Scribe_Values.Look(ref qwFrostGlobal, "qwFrostGlobal", true);
+            Scribe_Values.Look(ref ravenSacredLightFade, "ravenSacredLightFade", true);
             Scribe_Values.Look(ref debugLog, "debugLog", false);
             // 2026-12-15（bug213）：seamBandWaves / seamGapSea / seamGapWater / waveInVoid / voidRingWater /
             // seamBandFadeCells / drawNeighborClouds 随死路类归档并从设置移除；

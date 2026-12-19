@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <!-- bug241: RavenRace SacredLight screen effect with a host hexagon boundary fade.
+       Pipeline state mirrors Raven/SacredLight (shaders.json): blend off, cull off,
+       depthTest/depthWrite false, queue Overlay (4000). Single _MainTex sampler only. -->
+
+  <ShaderDef>
+    <defName>WavesRavenSacredLightFade</defName>
+    <shaderProgram>
+      <vertexShaderFileName>WavesSacredLightFade.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>WavesSacredLightFade.frag.glsl</fragmentShaderFileName>
+      <flipTextureST>false</flipTextureST>
+      <transparent>false</transparent>
+      <blendMode>Opaque</blendMode>
+      <depthTest>false</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>4000</renderQueue>
+    </shaderProgram>
+  </ShaderDef>
+
+</Defs>

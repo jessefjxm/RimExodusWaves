@@ -35,6 +35,8 @@
   <RimExodusWaves_QwNativeHostOnlyTip>修复 native 邻图渲染下 Quiet Wonders 暂停时地面白霜/云影单双层闪烁：QW 是单图模组（frost 块、双缓冲白霜网格、云影/雾天幕都是静态单图状态），但 native 逐图渲染会把 Find.CurrentMap 临时改写成每张可见图，QW 的 QWLandscape.Draw 与 QWSky.Draw 因此对每张邻图也执行，邻图覆盖/交替 host 的共享状态。本项只让真正的 frame host 执行这两个绘制入口，邻图跳过；host 仍正常画白霜/云影/雾，不禁用任何效果。QW 缺失、native 关闭（legacy）或 host 本图不受影响。默认开启；关闭恢复旧行为，或用 %TEMP%\\rex-qw-native-fix-off 强制关做 A/B。</RimExodusWaves_QwNativeHostOnlyTip>
   <RimExodusWaves_QwFrostGlobal>Quiet Wonders：邻图世界霜场（仅白霜）</RimExodusWaves_QwFrostGlobal>
   <RimExodusWaves_QwFrostGlobalTip>bug231：native 邻图渲染下把 Quiet Wonders 的白霜做成连续的跨图世界霜场。上方“仅主图绘制”开启时，邻图不再整个跳过 QWLandscape.Draw，而是只画霜（不画彩虹/光柱/云/雾，QWSky 仍只画主图）；QW 白霜静态状态按地图隔离；霜斑用 canonical 世界坐标 + 世界种子计算（同一世界格跨图同斑）；候选雪条件读 RimExodus 全局雪权威（不可用时回退各图 snowGrid 并记一次日志）；温度/天色取 frame host。主图仍走原 QWLandscape.Draw。关闭本项（或建 %TEMP%\\rex-qw-frost-global-off）完全回到 2f653f7 的仅主图行为、邻图无霜；QW 缺失、legacy（native 关）、“仅主图绘制”关闭或 QW 自身关闭 frost 时零行为。默认开启；旧 Config 缺省为开。</RimExodusWaves_QwFrostGlobalTip>
+  <RimExodusWaves_RavenSacredLightFade>RavenRace 浴日中枢：全图辉光六边形边界渐变</RimExodusWaves_RavenSacredLightFade>
+  <RimExodusWaves_RavenSacredLightFadeTip>修复 native 邻图渲染下 RavenRace 浴日中枢“全图辉光”（SacredLight）的光带在真地图六边形边界处硬切露馅：仅把该后处理材质的着色器替换为带 24 格六边形边界渐变的兼容版本，光带在地图真实六边形边界内侧平滑淡出到 0，不再在方形地图边硬切；保留原视觉公式、颜色、强度与动画。只替换 RavenSacredLightClip 自己的材质副本，不改 Raven 源文件、共享材质或存档。需要安装 RavenRace 且开启 native 邻图渲染；Raven 缺失、legacy/native 关闭、着色器不可用或关闭本项时保持原行为。默认开启；可用 %TEMP%\\rex-raven-sacred-light-fade-off 强制关做 A/B。已知限制：换焦到没有 FullLight 注入器的邻图时，Raven 原逻辑仍会让整层消失。</RimExodusWaves_RavenSacredLightFadeTip>
   <RimExodusWaves_DebugLog>诊断日志（每 300 帧一条）</RimExodusWaves_DebugLog>
   <RimExodusWaves_DebugLogTip>在 Player.log 里记录邻图收集统计，排查用。</RimExodusWaves_DebugLogTip>
 </LanguageData>

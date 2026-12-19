@@ -139,6 +139,7 @@ namespace RimExodusWaves
             if (!QwNativeFix.Installed) QwNativeFix.Install(harmony);
             if (!QwFrostGlobal.Installed) QwFrostGlobal.Install(harmony);
             if (!WeatherOverlayFade.Installed) WeatherOverlayFade.Install(harmony);
+            if (!RavenSacredLightCompat.Installed) RavenSacredLightCompat.Install(harmony);
 #if RIMEXODUS_DEV_PROBES
             if (!DaCloudProbe.Installed) DaCloudProbe.Install(harmony);
             if (!DaWeatherBlendProbe.Installed) DaWeatherBlendProbe.Install(harmony);
@@ -147,7 +148,7 @@ namespace RimExodusWaves
 #endif
             var allReady = DaCloudCompat.Installed && DaWeatherBlend.Installed && WrNativeFix.Installed
                 && FogColorSeamCompat.Installed && SmoothTerrainSeamCompat.Installed && QwNativeFix.Installed
-                && QwFrostGlobal.Installed && WeatherOverlayFade.Installed;
+                && QwFrostGlobal.Installed && WeatherOverlayFade.Installed && RavenSacredLightCompat.Installed;
             if (!loggedSummary || (allReady && !loggedReadySummary))
             {
                 loggedSummary = true;
@@ -168,7 +169,8 @@ namespace RimExodusWaves
                         + " qw=" + QwNativeFix.StatusSummary()
                         + " qwFrostGlobal=" + settings?.qwFrostGlobal
                         + " qwFrost=" + QwFrostGlobal.StatusSummary()
-                        + " weatherFade=" + WeatherOverlayFade.StatusSummary());
+                        + " weatherFade=" + WeatherOverlayFade.StatusSummary()
+                        + " ravenSacredLight=" + RavenSacredLightCompat.StatusSummary());
                 }
                 catch (Exception error)
                 {

@@ -163,6 +163,7 @@ RimExodus 的「降频地图 tick 比例」把可见邻图降到 N%（5% = 20 �
 | SmoothTerrain 接缝 void 修复（`smoothTerrainSeamFix`） | 开 | 外部模组兼容：启动早期（StaticConstructorOnStartup）安装 patch；native 下任意地图地形 section 的 `RimExodus_Void` 接缝带临时用邻图真实地形预烘（Priority 900 先于 SmoothTerrain 800，两遍扫描，Postfix 立即还原）；仅 native + SmoothTerrain ShaderActive 生效；晚绑定回退仅定向标脏候选 section |
 | Quiet Wonders native 多图 host-only（`qwNativeHostOnly`） | 开 | 外部模组兼容：QWLandscape.Draw(Map) 只在 native 逐图 scope 里对真实 frame host 执行、邻图跳过；**QWSky.Draw(Map,QWSettings) 在 native scope 下全图（含 host）禁用**（bug238：QW fogBanks 默认开会造成焦点雾图多一层/边界；cloudShadows/fogBanks native 下不画，legacy 仍原样）；QW 缺失/native off/legacy 零行为；反门控 `%TEMP%\rex-qw-native-fix-off` |
 | Quiet Wonders 邻图世界霜场（`qwFrostGlobal`） | 开 | bug231+F1：native + hostOnly 开时非 host 的 QWLandscape.Draw 只画霜（状态按图隔离、世界坐标霜斑、RE 全局雪、**按图气候 env + 6h 线性渐退**；rainbow/shafts 不画，QWSky 在 native 下全图禁用）；关=回 2f653f7 host-only；反门控 `%TEMP%\rex-qw-frost-global-off` |
+| RavenRace 浴日中枢全图辉光六边形边界渐变（`ravenSacredLightFade`） | 开 | 外部模组兼容（bug241）：仅替换 `RavenSacredLightClip` 私有材质为 Waves ShaderDef `WavesRavenSacredLightFade`（复制 SacredLight 视觉公式/颜色/`_MainTex` Y 翻转 + host 六边形 footprint 24 格 fade，`_WavesRavenEdge0..5`/`_WavesRavenMask`；保留原方形 `step` 作外层保险）；只换该 clip 自己材质副本，不动 Raven 源/共享 `ClMaterialPool`；仅 native 多图 + Raven 已装 + shader 可用 + 设置开 + 门控关才接管；legacy/native off/Raven 缺失/shader 或绑定失败 fail-open 回原材质；反门控 `%TEMP%\rex-raven-sacred-light-fade-off`；已知限制：换焦到无 FullLight 源的邻图时原逻辑整层消失不修 |
 | 诊断日志 | 关 | 仅 `debugLog` 时写 Player.log 统计（不再无条件写 `%TEMP%` 文件） |
 
 > **2026-12-16 bug224 修复（接缝带海水无浪）**：`WaveEdgeTrim` 原先把所有 void 顶点浪 alpha 归零；在 native 邻图渲染下，
@@ -601,6 +602,19 @@ per-map snowGrid fallback, per-map `QWEffects` climate and a 6-game-hour linear 
 (host only supplies the shared sun shadow direction); rainbow/light shafts/clouds/fog are not drawn and
 `QWSky` draws are skipped under native, `qwNativeHostOnly` off disables the takeover entirely, legacy/native-off/QW missing or
 QW frost off are zero-behaviour, and summary adds `qwFrost=global|hostOnly|off|missing`.
+Since 2026-12-19 WavesCompat also carries `ravenSacredLightFade` (bug241; default on,
+`%TEMP%\rex-raven-sacred-light-fade-off` gate): under native multi-map rendering the RavenRace
+SunRaiser hub's "full-map glow" (`RavenSacredLightClip`) is a host-only fullscreen post-process whose
+shader hard-clips to the host's 300×300 square, so the aura visibly cuts off at the square edge while
+the true map seam is the hexagonal `SeamlessPolygonGeometry` footprint. A Harmony prefix on
+`RavenSacredLightClip.BuildFrame` swaps only that clip's private material for the Waves ShaderDef
+`WavesRavenSacredLightFade` (same SacredLight formula/colour/UV flip, single `_MainTex` sampler, with
+six `_WavesRavenEdge0..5` outward-normal edges + `_WavesRavenMask=(count, band=24, 0, 0)`), and injects
+the host hex edges into the clip's private property block; the aura fades over 24 cells inside the true
+hex boundary and the original square `step` remains as an outer guard. Raven's source/shared material
+pool are untouched; legacy/native-off/Raven missing/shader or binding failure fail-open to the original
+material, and the option is on by default with no per-frame exceptions (log once). Known limit: focusing
+a neighbour map that has no FullLight source still hides the layer via Raven's own early return (not fixed here).
 bug238 also pre-resolves unrendered neighbour DA `MapComponent_Atmosphere` own state through the compiled `Resolve()`
 delegate (6-frame per-component throttle, reference-key cache cleared on game/map-list change) before reading neighbour
 haze/precip, so same-weather neighbours no longer produce `nh=0` fade masks/seam ditches; DA haze/precip rendering itself

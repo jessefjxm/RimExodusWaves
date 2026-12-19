@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModMetaData>
-  <name>RimExodus Visual Compat — 邻图视觉兼容</name>
+  <name>RimExodus × Waves — 连成一片的海</name>
   <author>Lenovo</author>
   <packageId>RimExodus.WavesCompat</packageId>
   <modVersion>1.7.0</modVersion>
@@ -35,45 +35,31 @@
     <li>RimExodus.SeamlessWorld</li>
     <li>patrickschwarzer.waves</li>
   </loadAfter>
-  <description>MAKES RIMEXODUS'S NEIGHBOURING MAPS LOOK WHOLE: per-map visual layers (waves, rivers, snow, eaves) now render on the neighbouring maps too, and the sea no longer stops at the map border.
+  <description>RimExodus × Waves — One Continuous Sea
 
-RimExodus stitches adjacent tile maps into one continuous world, but its neighbour composite only collects Terrain / ThingsGeneral / LightingOverlay / FogOfWar. Every visual layer that each map maintains for itself is therefore drawn on the current map only, and the map border becomes a hard edge.
+An add-on pack for RimExodus (Seamless World): joins per-map visual layers — waves, rivers, snow, weather, fog and light — across map seams. Upstream mods untouched; only public APIs + Harmony patches.
 
-This pack adds those layers to RimExodus's own neighbour composite, without touching any upstream mod. It borrows the base mod's private CollectLayer so the neighbour transform, render-queue sort and depth grouping stay exactly as the base mod does them.
+WHAT IT DOES
+• Waves (RimWorld: Waves): surf crosses seams instead of stopping at the border; shoreline extends past the map edge (dormant neighbours answer too), removing fake coastline/foam at the hexagon edge; square-border white line fixed; wave textures world-space; void sea cells at seam keep waves.
+• Rivers and lakes (Living Waters): also drawn on neighbouring maps, with world-space textures (no jump or seam line).
+• Snow and eaves (vanilla + Weather Reimagined): neighbours show snow, eaves, snow on trees, shadows and depth. Weather Reimagined's per-map state (roof/mountain/door/tree masks, roof/fire shadows, shadow colours/atlas, ice mask/material, snow caches, big-tree flame height) is kept per visible map, so several maps behave correctly.
+• Atmosphere (Dynamic Atmosphere): cloud shadows become one world-anchored field, continuous across seams, no view jumps, speed matched to map wind; cloud cover/darkness blend between maps by camera position (24-cell band, ~2s ease on focus). Haze, rain, snow and ripples draw per map in world space, fading over 24 cells between weathers; weather overlays (vanilla/Weather Reimagined) fade at the same boundary.
+• Fog colour (FogColorChanger): automatic rock fog colour blends across map palettes in world space (24-cell edge blend), no left/right split at seams; alpha preserved, no whole-map recolour.
+• Terrain seams (SmoothTerrain): fixes black void strips/jagged dark bands at land and ocean seams with shader terrain; render-only, saves/terrain unchanged.
+• Frost and sky (Quiet Wonders): white frost becomes one cross-map world frost field — same patches by world coordinate, forming and fading over ~6 in-game hours with each map's climate. To avoid flicker and extra fog, its cloud shadows/fog banks are not drawn per map under multi-map rendering (focused map too).
+• Full-map glow (RavenRace SunRaiser hub, newly added): fades over 24 cells inside the hexagonal boundary instead of cutting off at the square edge; colour, strength and animation unchanged. Limit: focusing a neighbour map without a glow source still hides it.
+• With RimExodus Borderless: its full-speed weather/snow/ice updates keep neighbours snowing, freezing and thawing in sync.
 
-Layers collected when the owning mod is installed:
-- RimWorld: Waves - SectionLayer_Waves (waves run on across the seam)
-- RimWorld: Living Waters - SectionLayer_Rivers (rivers and lakes continue)
-- Vanilla snow - SectionLayer_Snow (winter neighbours are snowy too)
-- Weather Reimagined - SnowOnTrees.TraufenSchicht (snow on eaves)
-- Weather Reimagined - LivingWeather.SchattenSchicht / LiveSchatten (shadows; captured through MapDrawCapture)
+SETTINGS
+Toggles: neighbour waves/rivers/snow/eaves/shadows, shore beyond map, world-space wave/river UVs, void-as-sea at hexagon, wave overlap clip/fade, Dynamic Atmosphere cloud field, Weather Reimagined per-map state, FogColorChanger seam fog, SmoothTerrain seam fix, Quiet Wonders host-only draw/world frost, RavenRace glow fade, debug log. Default on (log off), each switchable.
 
-Neighbouring maps can have no snow of their own (RimExodus throttles their ticks; when RimExodus Borderless is installed, its tick whitelist keeps their weather and snowfall running, and that fix now lives there). For rendering, this mod temporarily mirrors the host map's snow depth into the neighbour's grid (matched by the map offset), rebuilds that section's snow layer, and restores the neighbour's data immediately - no save data is changed. Neighbours that already have real snow are left alone.
+REQUIRES
+Harmony, RimExodus Framework, RimExodus — Seamless World and RimWorld: Waves (RimWorld 1.7; see dependencies).
+Optional: Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain, Quiet Wonders, RavenRace (no effect when absent).
+RimExodus needs high-compatibility native neighbour rendering (nativeNeighborRendering=true); legacy is fallback only; legacy seam/rendering issues are out of scope (not guaranteed, not fixed).
+Recommended: RimExodus Borderless for full-speed neighbour weather/snow/ice updates.
 
-For Waves it also registers a WavesApi.AddShoreBeyondMap provider, so "what is beyond the map edge" is answered from the neighbouring map's real shore field (live or dormant), instead of the default dry land - that is what removes the fake coastline/foam line along map edges.
-
-Overlap clipping (1.7.0): neighbouring maps in RimExodus overlap by 30-220 cells, so translucent wave cells used to be painted twice, and the edge of the second layer drew a thin seam line. The mod now skips a neighbour's wave quad only when the host map (or an earlier neighbour) actually painted a wave in that exact world cell (per-cell alpha from the wave mesh). Unlike the 1.6.0 experiment this never removes the only wave layer over a cell, so no vanilla water or black gaps appear.
-
-Wave/river seam lines: RimWorld: Waves and Living Waters build their wave/river UVs from each map's LOCAL coordinates, so the crest/foam pattern jumps at a map border and draws a thin white line across the sea or river. This mod shifts those UVs by each map's world origin (RimExodus tileOrigin), so neighbouring maps sample the same world-space texture and the water runs on seamlessly. Can be switched off for A/B.
-
-Every feature has its own setting switch, so you can tell whether an effect comes from this mod or from vanilla: neighbour waves / rivers / snow / eaves / shadows / shore-beyond.
-
-Not covered, by engine design: weather SkyOverlays (rain, snowfall, fog). CameraDriver.Update asks only Find.CurrentMap's weatherManager to draw them, so rain/snow particles belong to the current map's sky and are not drawn per neighbouring map.
-
-Weather mod compatibility (2026-12-15, on by default; no effect when the mod is absent or native neighbour rendering is off): with Dynamic Atmosphere, cloud shadows use one world-anchored cloud field so they stay continuous across map seams; with Weather Reimagined, per-map masks, roof/fire shadow masks, shadow colours, shadow-atlas notifications, ice-sheet mask/material, snow caches and big-tree flame height maps are kept per visible map. Both can be switched off in the mod settings, or temporarily with %TEMP%\rex-da-cloud-global-off / %TEMP%\rex-wr-native-fix-off.
-
-FogColorChanger support (on by default, native-only, no effect when FogColorChanger is absent or native rendering is off):
-- Seam fog colour continuity (`fogColorSeamFix`): fixes automatic rock fog colour being split at neighbour-map seams (bug222). Neighbour FogOfWar meshes are recoloured with the focused map's palette at world coordinates (alpha preserved; focus map untouched); focus palette changes, focus switches, turning the option on and the first bind directly recolour existing fog layer meshes (including the focused map) without marking maps dirty or rebuilding sections. Requires FogColorChanger automatic rock colour mode.
-- The legacy performance hotfix merged on 2026-12-15 was removed on 2026-12-16 after the upstream FogColorChanger per-map update; old Config nodes are safely ignored by Scribe.
-
-SmoothTerrain seam fix (`smoothTerrainSeamFix`, on by default, native-only, no effect when SmoothTerrain is absent, shader mode is off, native rendering is off or the option is disabled): fixes void black strips / jagged dark bands at terrain seams with SmoothTerrain shader terrain (bug223 land / bug224 ocean). Root cause: RE native pushes shared-seam vertices outward, REF clips compact footprint terrain meshes, and SmoothTerrain's planar terrain mesh is clipped while vanilla's mixed-height submesh is not, exposing the owner/neighbour map's own RimExodus_Void band. A Harmony prefix (priority 900, ahead of SmoothTerrain's 800) on SectionLayer_Terrain.Regenerate temporarily fills RimExodus_Void cells in the seam band of any loaded map (skipping generating maps; real terrain within Chebyshev distance 3 on the same map, covered by a seamless neighbour's real terrain, solid preferred, water if only water), then a postfix/finalizer restores the cells immediately after regenerate. Also covers Watergen (inherits Regenerate). Installed early at startup (StaticConstructorOnStartup, before maps load) so loaded sections are generated under the priority-900 prefix without an initial refresh; if early install is not possible, the late bind keeps a fallback that read-only scans all maps and marks dirty only sections containing candidate seam void cells (Terrain|Snow). Render-only; no save/terrain/other data changes.
-
-This package is the unified carrier for RimExodus compatibility with external mods (Waves, Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain).
-
-Settings: draw neighbour waves / draw other neighbour layers / shore beyond the map / external mod compatibility (Dynamic Atmosphere cloud shadows, Weather Reimagined multi-map, FogColorChanger seam fog colour, SmoothTerrain seam fix) / debug log. All on by default (log off), each can be switched off for A/B.
-
-Requires Harmony, RimExodus Framework, RimExodus - Seamless World and RimWorld: Waves. Optional: Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain, any mod using standard SectionLayers.
-
-Source: https://github.com/jessefjxm/RimExodusWaves
-MIT licence.</description>
+SOURCE
+https://github.com/jessefjxm/RimExodusWaves
+License: MIT</description>
 </ModMetaData>

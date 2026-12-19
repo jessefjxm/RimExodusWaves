@@ -1,0 +1,35 @@
+[
+  {
+    "folder": "RimExodusWaves",
+    "packageId": "RimExodus.WavesCompat",
+    "name_en": "RimExodus × Waves — 连成一片的海",
+    "name_zh": "RimExodus × Waves — 连成一片的海",
+    "preview": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\About\\Preview.png",
+    "description_en": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\workshop\\description-en.txt",
+    "description_zh": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\workshop\\description-zh.txt",
+    "note_en": "Major content update: wave, river, snow, weather, fog, terrain and glow continuity across neighbouring maps, with compatibility for Living Waters, Weather Reimagined, Dynamic Atmosphere, FogColorChanger, SmoothTerrain, Quiet Wonders and RavenRace (new: RavenRace SunRaiser hub full-map glow fades at the hexagonal boundary); the description was rewritten for players; screenshots are updated.",
+    "note_zh": "主要内容更新：新增对 Living Waters、Weather Reimagined、Dynamic Atmosphere、FogColorChanger、SmoothTerrain、Quiet Wonders、RavenRace（渡鸦的浴日中枢「全图辉光」六边形边界渐变）的兼容，邻图之间的海浪、河流、积雪、天气、雾色、地形与光效连成一片；说明改为玩家向并重写；截图全部更新。",
+    "workshopDeps": [
+      "2009463077",
+      "3830299150",
+      "3790423611",
+      "3831078430"
+    ],
+    "repoAbout": "D:\\工作综合区\\rimworld-mod-lab\\src\\RimExodusWaves\\About",
+    "publishedFileId": "3848620944",
+    "tags": [
+      "Mod",
+      "1.7"
+    ],
+    "gallery": [
+      "screenshots/01-coastal-rain.jpg",
+      "screenshots/02-coastal-hurricane.jpg",
+      "screenshots/03-grassland-rain.jpg",
+      "screenshots/04-grassland-snow.jpg",
+      "screenshots/05-desert-hurricane.jpg",
+      "screenshots/06-forest-snow-raven-glow.jpg",
+      "screenshots/07-boreal-snowfall.jpg"
+    ],
+    "clear_gallery": 4
+  }
+]

@@ -1,4 +1,4 @@
-# RimExodus Visual Compat — 邻图视觉兼容
+# RimExodus × Waves — 连成一片的海
 
 ## **让"只画当前地图"的视觉模组，在 RimExodus 的邻图上也画出来。**
 
